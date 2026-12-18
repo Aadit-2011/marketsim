@@ -1,0 +1,143 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+
+TICKS_PER_DAY = 130  # ~10 ticks = ~30 minutes of simulated session clock.
+
+
+def session_clock(tick: int) -> dict:
+    """Map simulation tick onto a realistic Wall Street intraday clock (ET)."""
+    day = (tick // TICKS_PER_DAY) + 1
+    dt = tick % TICKS_PER_DAY
+    # 09:30 -> 16:00 (390 minutes mapped across TICKS_PER_DAY)
+    mins_since_open = int((dt / TICKS_PER_DAY) * 390)
+    total_mins = (9 * 60 + 30) + mins_since_open
+    hh, mm = divmod(total_mins, 60)
+    if dt < 12:
+        phase = "OPENING CROSS"
+    elif dt >= TICKS_PER_DAY - 16:
+        phase = "POWER HOUR"
+    elif 50 <= dt <= 80:
+        phase = "MIDDAY LULL"
+    else:
+        phase = "CONTINUOUS"
+    return {
+        "day": day,
+        "time_et": f"{hh:02d}:{mm:02d} ET",
+        "phase": phase,
+        "progress": round(dt / TICKS_PER_DAY, 3),
+    }
+
+
+@dataclass(frozen=True)
+class CalendarEventDef:
+    offset_tick: int
+    title: str
+    code: str          # disruption preset code or custom
+    target: str
+    severity: str
+
+
+ECONOMIC_CALENDAR: list[CalendarEventDef] = [
+    CalendarEventDef(55, "CPI Inflation Print", "fed_rate_hike", "ALL", "HIGH"),
+    CalendarEventDef(125, "NVDA Earnings Call", "earnings_beat_weak_guide", "NVDA", "HIGH"),
+    CalendarEventDef(195, "OPEC+ Output Decision", "gold_rush", "GOLD", "MED"),
+    CalendarEventDef(265, "FOMC Rate Decision", "fed_cut_qe", "ALL", "HIGH"),
+    CalendarEventDef(340, "SEC Tech Oversight Hearing", "ethical_scandal", "TSLA", "HIGH"),
+]
+
+
+@dataclass(frozen=True)
+class ScenarioBeat:
+    delay_ticks: int
+    kind: str          # "preset" | "custom"
+    payload: str
+    target: str = "AUTO"
+
+
+@dataclass(frozen=True)
+class ScenarioDef:
+    id: str
+    title: str
+    subtitle: str
+    beats: tuple[ScenarioBeat, ...]
+
+
+SCENARIOS: dict[str, ScenarioDef] = {
+    "ai_memory_bifurcation": ScenarioDef(
+        id="ai_memory_bifurcation",
+        title="2026 AI Chip Bifurcation",
+        subtitle="Record beat + weak guide → export blacklist → rotation into GOLD/TLT → short-covering rebound.",
+        beats=(
+            ScenarioBeat(2, "preset", "earnings_beat_weak_guide", "NVDA"),
+            ScenarioBeat(24, "custom", "Commerce adds 47 AI export blacklist entities — NVDA compliance inspection delays", "NVDA"),
+            ScenarioBeat(52, "custom", "Fed warns AI capex inflation may keep rates higher for longer", "ALL"),
+            ScenarioBeat(80, "preset", "short_squeeze", "NVDA"),
+        ),
+    ),
+    "hormuz_oil_shock": ScenarioDef(
+        id="hormuz_oil_shock",
+        title="Strait of Hormuz Crisis",
+        subtitle="Tanker standoff → crude & defence rip → inflation fears → emergency Fed pivot.",
+        beats=(
+            ScenarioBeat(2, "preset", "war_hormuz", "ALL"),
+            ScenarioBeat(28, "custom", "Global shipping insurers halt Gulf tanker coverage — OIL supply crunch deepens", "OIL"),
+            ScenarioBeat(56, "preset", "fed_rate_hike", "ALL"),
+            ScenarioBeat(88, "custom", "NATO announces emergency ceasefire corridor talks — oil retreats, stocks bounce", "ALL"),
+        ),
+    ),
+    "ethics_contagion": ScenarioDef(
+        id="ethics_contagion",
+        title="ESG Corporate Collapse",
+        subtitle="Whistleblower scandal → forced ESG divestment → activist short report → regulatory probe.",
+        beats=(
+            ScenarioBeat(2, "preset", "ethical_scandal", "TSLA"),
+            ScenarioBeat(26, "custom", "Activist short fund releases 80-page dossier alleging falsified TSLA factory safety records", "TSLA"),
+            ScenarioBeat(54, "custom", "DOJ & safety regulators open joint criminal probe into TSLA leadership", "TSLA"),
+            ScenarioBeat(82, "custom", "TSLA board appoints independent safety chief and announces buyback stabilization", "TSLA"),
+        ),
+    ),
+    "meme_gamma_squeeze": ScenarioDef(
+        id="meme_gamma_squeeze",
+        title="2021-Style Gamma Squeeze",
+        subtitle="Viral squeeze hype → dealer delta hedging → margin calls → flash crash unwind.",
+        beats=(
+            ScenarioBeat(2, "preset", "short_squeeze", "TSLA"),
+            ScenarioBeat(20, "custom", "Retail call option sweep floods TSLA — dealers forced into massive gamma hedge", "TSLA"),
+            ScenarioBeat(44, "preset", "short_squeeze", "NVDA"),
+            ScenarioBeat(72, "preset", "flash_crash", "TSLA"),
+        ),
+    ),
+    "banking_liquidity_crunch": ScenarioDef(
+        id="banking_liquidity_crunch",
+        title="Credit & Bank Run Shock",
+        subtitle="Deposit freeze → bank contagion → GOLD & BTC rally → Fed liquidity backstop.",
+        beats=(
+            ScenarioBeat(2, "preset", "bank_crisis", "JPM"),
+            ScenarioBeat(26, "preset", "liquidity_vacuum", "JPM"),
+            ScenarioBeat(54, "preset", "gold_rush", "GOLD"),
+            ScenarioBeat(78, "preset", "fed_cut_qe", "ALL"),
+        ),
+    ),
+}
+
+
+def list_scenarios() -> list[dict]:
+    return [
+        {"id": s.id, "title": s.title, "subtitle": s.subtitle, "beats": len(s.beats)}
+        for s in SCENARIOS.values()
+    ]
+
+
+def upcoming_calendar(tick: int, limit: int = 4) -> list[dict]:
+    cycle = 420
+    cur_mod = tick % cycle
+    out = []
+    for ev in ECONOMIC_CALENDAR:
+        delta = ev.offset_tick - cur_mod
+        if delta < 0:
+            delta += cycle
+        out.append({"title": ev.title, "target": ev.target, "severity": ev.severity, "in_ticks": delta, "code": ev.code})
+    out.sort(key=lambda x: x["in_ticks"])
+    return out[:limit]

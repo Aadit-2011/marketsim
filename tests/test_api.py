@@ -1,0 +1,45 @@
+from fastapi.testclient import TestClient
+
+from marketsim.server.app import create_app
+
+
+def test_v4_rest_api_endpoints_and_external_bot():
+    app = create_app()
+    with TestClient(app) as client:
+        assert client.get("/").status_code == 200
+        assert client.get("/static/charts.js").status_code == 200
+        st = client.get("/api/state").json()
+        assert st["version"] == "0.4.0"
+        assert len(st["tickers"]) == 10
+        assert len(st["presets"]) == 12
+        assert len(st["scenarios"]) == 5
+
+        assert client.post("/api/select/GOLD?dte=7&tf=10").json()["tf"] == 10
+        assert client.post("/api/disrupt", json={"headline": "Oil tanker hit near Hormuz war fear", "target": "AUTO", "mode": "news"}).status_code == 200
+        assert client.post("/api/disrupt", json={"headline": "Fake NVDA rumor pumping on forums", "target": "NVDA", "mode": "rumor"}).status_code == 200
+        assert client.post("/api/scenario/banking_liquidity_crunch").status_code == 200
+
+        # A/B circuit-breaker experiment
+        ab = client.post("/api/ab_compare", json={"seed": 42, "ticks": 60, "shock": "war_hormuz"}).json()
+        assert "cb_on" in ab and "cb_off" in ab
+
+        # Operator stop/flatten + replay frame
+        assert client.post("/api/operator/order", json={"symbol": "NVDA", "action": "BUY", "qty": 5, "order_type": "MARKET"}).status_code == 200
+        assert client.post("/api/operator/order", json={"symbol": "NVDA", "action": "SELL", "qty": 5, "order_type": "TRAILING_STOP", "trail_pct": 3.0}).status_code == 200
+        assert client.post("/api/operator/flatten").status_code == 200
+        assert client.get("/api/replay/frame/0").status_code == 200
+
+        # External bot API
+        ext_t = client.get("/api/ext/tickers").json()
+        assert "NVDA" in ext_t["tickers"]
+        ext_o = client.post("/api/ext/order", json={"bot_id": "midas_test", "symbol": "NVDA", "action": "BUY", "qty": 5})
+        assert ext_o.status_code == 200
+        acc = client.get("/api/ext/account/midas_test").json()
+        assert acc["positions"]["NVDA"] == 5
+
+        assert client.get("/api/replay/export").status_code == 200
+        assert "ema9" in client.get("/api/replay/csv/NVDA").text
+        sample_csv = "Date,Open,High,Low,Close,Volume\n2025-04-01,110,112,109,111,500\n2025-04-02,111,113,107,108,800\n"
+        lr = client.post("/api/replay/load_csv", json={"symbol": "NVDA", "csv": sample_csv, "ticks_per_bar": 2, "name": "test.csv"})
+        assert lr.status_code == 200 and lr.json()["total"] == 2
+        assert client.post("/api/replay/stop_csv").status_code == 200
