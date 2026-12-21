@@ -610,6 +610,8 @@ def main(argv: list[str] | None = None) -> int:
         f"invariants={'PASS' if inv_ok else 'FAIL'} | "
         f"json={args.out_json} | md={args.out_md}"
     )
+    if not inv_ok:
+        print("FAILED INVARIANTS:", json.dumps(results["invariants"], indent=2))
     return 0 if inv_ok else 1
 
 
