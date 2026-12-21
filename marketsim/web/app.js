@@ -8,6 +8,9 @@
 
   const esc = (s) => String(s ?? "").replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
   const fmtPnl = (n) => `${n > 0 ? "+" : n < 0 ? "-" : ""}$${Math.abs(n || 0).toLocaleString("en-US", { maximumFractionDigits: 0 })}`;
+  const fmtUsdM = (n) => `${n < 0 ? "-" : ""}$${Math.abs(n || 0).toLocaleString("en-US", { minimumFractionDigits: 1, maximumFractionDigits: 1 })}M`;
+  const BANK_NAMES = { bank_1: "First National", bank_2: "Apex Commercial", bank_3: "Mercantile Trust" };
+  const VIEW_LABELS = { overview: "Overview", markets: "Markets", companies: "Companies", economy: "Economy", banks: "Banks & CB", agents: "Agents", newsroom: "Newsroom", timelines: "Timelines", causality: "Causality", lab: "Lab" };
 
   async function reqJson(url, body = null, method = "POST") {
     try {
@@ -164,7 +167,10 @@
       const cls = b.failed ? "bad" : b.confidence > 70 ? "good" : b.confidence > 45 ? "warn" : "bad";
       return `<div><div class="row-between mono tiny"><b>${esc(b.name)}</b><span class="${b.failed ? "neg" : ""}">${b.failed ? "FAILED" : `Cap ${b.capital_ratio_pct.toFixed(1)}% · Conf ${b.confidence.toFixed(0)}`}</span></div><div class="meter-bar"><div class="meter-fill ${cls}" style="width:${Math.min(100, b.confidence)}%"></div></div></div>`;
     }).join("");
-    $("ov-companies").innerHTML = ec.companies.map((c) => `<div class="co-m"><span>${esc(c.symbol)}</span><b class="${c.net_income_q_m >= 0 ? "pos" : "neg"}">${esc(c.credit_rating)}</b><span class="tiny">${c.pe_ratio.toFixed(0)}x</span></div>`).join("");
+    $("ov-companies").innerHTML = ec.companies.map((c) => {
+      const bad = ["BB", "B", "CCC", "D"].includes(c.credit_rating) || c.bankrupt;
+      return `<div class="co-m"><span>${esc(c.symbol)}</span><b class="${bad ? "neg" : (c.net_income_q_m >= 0 ? "pos" : "warn")}">${c.bankrupt ? "D" : esc(c.credit_rating)}</b><span class="tiny">${c.pe_ratio.toFixed(0)}x</span></div>`;
+    }).join("");
     $("ov-indicators").innerHTML = ec.indicators.map((it) => `<div class="ind-tile"><span>${esc(it.label)}</span><b class="${it.tone}">${esc(it.value)}</b><small>${esc(it.group)}</small></div>`).join("");
     C.drawMacroChart && C.drawMacroChart($("macro-canvas"), ec.history);
   }
@@ -274,19 +280,19 @@
       return `<div class="card">
         <div class="card-head"><div><b style="font-size:13px">${esc(c.symbol)} · ${esc(c.name)}</b><div class="muted tiny">${esc(c.industry)} · ${c.employees.toLocaleString()} employees</div></div><span class="rating-badge ${badRating ? "bad" : ""}">${c.bankrupt ? "BANKRUPT" : c.credit_rating}</span></div>
         <div class="co-metrics">
-          <div class="co-m"><span>Revenue/Q</span><b>$${c.revenue_q_m.toLocaleString()}M</b></div>
-          <div class="co-m"><span>Net Inc/Q</span><b class="${c.net_income_q_m>=0?"pos":"neg"}">$${c.net_income_q_m.toLocaleString()}M</b></div>
+          <div class="co-m"><span>Revenue/Q</span><b>${fmtUsdM(c.revenue_q_m)}</b></div>
+          <div class="co-m"><span>Net Inc/Q</span><b class="${c.net_income_q_m>=0?"pos":"neg"}">${fmtUsdM(c.net_income_q_m)}</b></div>
           <div class="co-m"><span>Margin</span><b class="${c.margin_pct>=0?"pos":"neg"}">${c.margin_pct}%</b></div>
-          <div class="co-m"><span>Cash</span><b>$${c.cash_m.toLocaleString()}M</b></div>
-          <div class="co-m"><span>Debt</span><b>$${c.debt_m.toLocaleString()}M</b></div>
-          <div class="co-m"><span>Interest/Q</span><b class="warn">$${c.interest_exp_q_m.toLocaleString()}M</b></div>
+          <div class="co-m"><span>Cash</span><b class="${c.cash_m<0?"neg":""}">${fmtUsdM(c.cash_m)}</b></div>
+          <div class="co-m"><span>Debt</span><b>${fmtUsdM(c.debt_m)}</b></div>
+          <div class="co-m"><span>Interest/Q</span><b class="warn">${fmtUsdM(c.interest_exp_q_m)}</b></div>
           <div class="co-m"><span>EPS/Q</span><b>$${c.eps.toFixed(2)}</b></div>
           <div class="co-m"><span>P/E</span><b>${c.pe_ratio.toFixed(1)}×</b></div>
           <div class="co-m"><span>Div Yield</span><b>${c.dividend_yield_pct.toFixed(2)}%</b></div>
         </div>
         <div class="row-between mono tiny muted"><span>CEO Confidence</span><b>${c.ceo_confidence.toFixed(0)}/100</b></div>
         <div class="meter-bar"><div class="meter-fill ${c.ceo_confidence>65?"good":c.ceo_confidence>40?"warn":"bad"}" style="width:${c.ceo_confidence}%"></div></div>
-        <div class="row-between mono tiny muted mt-8"><span>Rev Trend (${(c.revenue_history||[]).length}Q) · Lender ${esc(c.lender_bank_id||"bank_1")}</span>${C.sparkSvg(c.revenue_history, (c.revenue_history||[]).slice(-1)[0] >= ((c.revenue_history||[])[0]||0))}</div>
+        <div class="row-between mono tiny muted mt-8"><span>Rev (${(c.revenue_history||[]).length}Q) · ${esc(BANK_NAMES[c.lender_bank_id] || c.lender_bank_id || "First National")} · ${c.debt_coupon_pct.toFixed(2)}% cpn</span>${C.sparkSvg(c.revenue_history, (c.revenue_history||[]).slice(-1)[0] >= ((c.revenue_history||[])[0]||0))}</div>
       </div>`;
     }).join("");
   }
@@ -327,6 +333,7 @@
     }).join("");
     $("cb-last-dec").textContent = ec.central_bank.last_decision;
     $("cb-regime").value = ec.central_bank.regime;
+    if (document.activeElement !== $("cb-rate-in")) $("cb-rate-in").value = ec.central_bank.policy_rate_pct.toFixed(2);
     C.drawNetworkGraph && C.drawNetworkGraph($("network-canvas"), ec.banks, ec.companies, ec.cohorts, ec.network_edges);
   }
 
@@ -365,7 +372,9 @@
       if (q && !`${p.handle} ${p.author_name} ${p.text} ${p.symbol}`.toLowerCase().includes(q)) return false;
       return true;
     });
-    $("forum-list").innerHTML = posts.map((p) => {
+    const symBtn = document.querySelector('.wf[data-wf="SYM"]');
+    if (symBtn) symBtn.textContent = `Sym · ${s.selected}`;
+    $("forum-list").innerHTML = posts.length ? posts.map((p) => {
       const isHold = !p.action_summary || p.action_summary === "HOLD";
       const cls = p.source === "wire" ? "news" : p.source === "rumor" ? "rumor" : p.source === "user" ? "user" : (isHold ? "is-hold" : "");
       return `<article class="post ${cls}">
@@ -374,7 +383,7 @@
         <div class="post-text">${esc(p.text)}</div>
         <div class="post-foot mono tiny muted"><span>${esc(p.action_summary || p.role)}</span><span>♥ ${p.likes||0} · t${p.tick}</span></div>
       </article>`;
-    }).join("");
+    }).join("") : `<div class="muted tiny" style="padding:18px;text-align:center">No posts match this filter yet.</div>`;
   }
 
   function renderTimelines(s) {
@@ -522,12 +531,24 @@
   for (const [id, lbl, key] of [["sl-panic","val-panic","retail_panic"],["sl-short","val-short","short_leverage"],["sl-mm","val-mm","mm_fear"]]) {
     $(id).addEventListener("input", (e) => { const v = Number(e.target.value); $(lbl).textContent = `${v.toFixed(1)}×`; reqJson("/api/params", { [key]: v }); });
   }
-  $("btn-reset-custom").addEventListener("click", () => reqJson("/api/control/reset", { seed: Number($("reset-seed").value || 42) }));
-  $("btn-reset-rand").addEventListener("click", () => reqJson("/api/control/reset", { seed: Math.floor(Math.random() * 99999) }));
+  $("btn-reset-custom").addEventListener("click", () => {
+    const seed = Number($("reset-seed").value || 42);
+    if (!confirm(`Reset simulation to seed ${seed}? Current session history will be cleared.`)) return;
+    selectedCausalId = null; $("ablate-box").classList.add("hidden"); $("btn-ablate").disabled = true;
+    reqJson("/api/control/reset", { seed });
+  });
+  $("btn-reset-rand").addEventListener("click", () => {
+    const seed = Math.floor(Math.random() * 99999);
+    if (!confirm(`Reset simulation to random seed ${seed}?`)) return;
+    selectedCausalId = null; $("ablate-box").classList.add("hidden"); $("btn-ablate").disabled = true;
+    reqJson("/api/control/reset", { seed });
+  });
   $("btn-run-ab").addEventListener("click", async () => {
-    const out = $("ab-result"); out.classList.remove("hidden"); out.textContent = "Running identical seed (CB ON vs OFF)...";
+    const out = $("ab-result"); out.classList.remove("hidden"); out.textContent = "Running identical seed (LULD ON vs OFF)...";
     const res = await reqJson("/api/ab_compare", { seed: Number($("reset-seed").value || 42), ticks: 120, shock: "war_hormuz" });
-    out.textContent = res.ok ? JSON.stringify(res.data, null, 2) : "Error running A/B test";
+    if (!res.ok) { out.textContent = "Error running A/B test"; return; }
+    const d = res.data, on = d.cb_on, off = d.cb_off;
+    out.textContent = `A/B TEST (seed ${d.seed}, ${d.ticks}t, ${d.shock})\nLULD ON:  SPY ${on.spy_chg_pct}% | NVDA ${on.nvda_chg_pct}% | Peak VIX ${on.max_vix} | Halts ${on.halts} | Liqs ${on.liquidations}\nLULD OFF: SPY ${off.spy_chg_pct}% | NVDA ${off.nvda_chg_pct}% | Peak VIX ${off.max_vix} | Halts ${off.halts} | Liqs ${off.liquidations}`;
   });
   $("btn-hist-load").addEventListener("click", async () => {
     const hs = $("hist-status"); hs.classList.remove("hidden");
@@ -553,7 +574,12 @@
   $("op-type").addEventListener("change", () => $("op-lmt").classList.toggle("hidden", ["MARKET","IOC","FOK"].includes($("op-type").value)));
   document.querySelectorAll(".order-row button").forEach((b) => b.addEventListener("click", async () => {
     const ot = $("op-type").value, val = Number($("op-lmt").value || 0);
-    const body = { symbol: state?.selected || "NVDA", action: b.dataset.act, qty: Math.max(1, Number($("op-qty").value || 1)), order_type: ot };
+    const rawQty = Number($("op-qty").value || 0);
+    if (!Number.isFinite(rawQty) || rawQty < 1 || rawQty > 5000) {
+      $("op-msg").textContent = "Quantity must be between 1 and 5,000.";
+      return;
+    }
+    const body = { symbol: state?.selected || "NVDA", action: b.dataset.act, qty: Math.floor(rawQty), order_type: ot };
     if (["LIMIT","IOC","FOK"].includes(ot) && val > 0) body.limit_price = val;
     if (ot === "STOP" && val > 0) body.stop_price = val;
     if (ot === "TRAILING_STOP") body.trail_pct = val > 0 ? val : 2.0;
@@ -611,7 +637,7 @@
     const views = ["overview","markets","companies","economy","banks","agents","newsroom","timelines","causality","lab"];
     const renderCmd = (q = "") => {
       const items = [
-        ...views.map((v) => ({ lbl: `View: ${v}`, tag: "NAV", fn: () => switchView(v) })),
+        ...views.map((v) => ({ lbl: `View: ${VIEW_LABELS[v] || v}`, tag: "NAV", fn: () => switchView(v) })),
         ...SYMS.map((s) => ({ lbl: `Asset: ${s}`, tag: "SYM", fn: () => { selectAsset(s); switchView("markets"); } })),
         ...(state?.scenarios || []).map((sc) => ({ lbl: `Scenario: ${sc.title}`, tag: "SCEN", fn: () => { reqJson(`/api/scenario/${sc.id}`); switchView("overview"); } })),
         { lbl: "LLM Router & Credit Caps", tag: "MODAL", fn: () => $("btn-llm").click() },
@@ -627,10 +653,10 @@
   const dlg = $("llm-dialog");
   $("btn-llm").addEventListener("click", () => {
     const l = state?.llm || {};
-    $("llm-url").value = l.base_url || "https://atlas-oracle.taila132ca.ts.net/v1";
-    $("llm-fast").value = l.model_fast || "atlas-main-v5";
-    $("llm-work").value = l.model_workhorse || "atlas-main-v5";
-    $("llm-front").value = l.model_frontier || "atlas-main-v5";
+    $("llm-url").value = l.base_url || "http://localhost:11434/v1";
+    $("llm-fast").value = l.model_fast || "";
+    $("llm-work").value = l.model_workhorse || "";
+    $("llm-front").value = l.model_frontier || "";
     $("llm-interval").value = l.min_interval_sec || 8.0;
     $("llm-conc").value = l.max_concurrency || 1;
     $("llm-max-calls").value = l.max_calls_session ?? 80;

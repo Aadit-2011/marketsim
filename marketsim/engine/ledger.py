@@ -211,7 +211,10 @@ class Ledger:
         if acc is None or qty <= 0 or price <= 0:
             return False, "Invalid order"
         cost_cents = qty * price * 100.0 * 100.0
-        if side.upper() == "BUY":
+        s_up = side.upper()
+        if s_up not in {"BUY", "SELL"}:
+            return False, f"Invalid option side '{side}' (expected BUY or SELL)"
+        if s_up == "BUY":
             if acc.cash_cents < cost_cents:
                 return False, "Insufficient cash for option premium"
             acc.cash_cents -= cost_cents

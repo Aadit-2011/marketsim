@@ -145,8 +145,8 @@ class MarketMetrics:
 
     def implied_vol(self, base_vol: float, vol_fear: float) -> float:
         rv_ann = (self.realized_vol_bps(20) / 10000.0) * math.sqrt(252.0 * 12.0)
-        floor_iv = max(0.16, base_vol * math.sqrt(252.0 * 28.0))
-        return max(0.14, min(1.85, max(floor_iv, rv_ann * 0.72) * (1.0 + vol_fear * 0.30)))
+        floor_iv = max(0.14, base_vol * math.sqrt(252.0 * 22.0))
+        return max(0.12, min(1.35, max(floor_iv, rv_ann * 0.62) * (1.0 + min(1.8, vol_fear) * 0.18)))
 
     def ofi_normalized(self) -> float:
         total_abs = sum(abs(x) for x in self.ofi_window)

@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import logging
 import sqlite3
 import threading
 import time
 from pathlib import Path
+
+logger = logging.getLogger(__name__)
 
 
 class PersonaMemoryDB:
@@ -73,8 +76,8 @@ class PersonaMemoryDB:
                         "ON CONFLICT(agent_id, rival_handle) DO UPDATE SET tension = tension + 1",
                         (agent_id, rival_handle),
                     )
-        except sqlite3.Error:
-            pass
+        except sqlite3.Error as exc:
+            logger.warning("SQLite error: %s", exc)
 
     def resolve_calls(self, marks: dict[str, float]) -> None:
         """Score past directional calls (>15s old) against current price to build hit rate."""
@@ -94,8 +97,8 @@ class PersonaMemoryDB:
                         continue
                     correct = 1 if ((stance == "BULL" and diff > 0) or (stance == "BEAR" and diff < 0)) else 0
                     conn.execute("UPDATE persona_calls SET resolved=1, correct=? WHERE id=?", (correct, cid))
-        except sqlite3.Error:
-            pass
+        except sqlite3.Error as exc:
+            logger.warning("SQLite error: %s", exc)
 
     def recent_context(self, agent_id: str, limit: int = 5) -> tuple[list[str], float, str]:
         try:
@@ -112,10 +115,11 @@ class PersonaMemoryDB:
                     "SELECT rival_handle, tension FROM persona_rivalries WHERE agent_id=? ORDER BY tension DESC LIMIT 1",
                     (agent_id,),
                 ).fetchone()
-            mem_lines = [f"{a} {s} @ ${p:.2f} | {t[:75]}" for s, a, p, t in mems]
+            mem_lines = [f"{a} @ ${p:.2f} | {t[:75]}" if s in a else f"{a} {s} @ ${p:.2f} | {t[:75]}" for s, a, p, t in mems]
             tot, ok = stats if stats else (0, 0)
             hit_rate = (ok / tot) if tot >= 3 else 0.5
             rival_str = f"{rival[0]} (clashes: {rival[1]})" if rival else ""
             return mem_lines, round(hit_rate, 2), rival_str
-        except sqlite3.Error:
+        except sqlite3.Error as exc:
+            logger.warning("SQLite recent_context failed: %s", exc)
             return [], 0.5, ""

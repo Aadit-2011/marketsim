@@ -116,13 +116,13 @@ def build_chain(
         iv = max(0.12, min(2.3, base_iv * term_mult + skew))
 
         call_px, cd, cg, ct, cv = bs_price_and_greeks(spot, k, t_years, iv, risk_free, "CALL")
-        put_px, pd, pg, pt, pv = bs_price_and_greeks(spot, k, t_years, iv + 0.018, risk_free, "PUT")
+        put_px, pd, pg, pt, pv = bs_price_and_greeks(spot, k, t_years, iv, risk_free, "PUT")
         # Positive sentiment tilts crowd into OTM calls; panic tilts into puts.
         dist_w = max(0.25, 1.0 - abs(moneyness) * 2.2)
         call_oi = int(round(-(160 + 280 * max(0.0, sentiment)) * dist_w))
         put_oi = int(round(-(140 + 260 * max(0.0, -sentiment)) * dist_w))
         strike_gex = (call_oi * cg - put_oi * pg) * 100.0 * spot
-        net_gamma_notional += (call_oi * cg + put_oi * pg) * 100.0 * spot
+        net_gamma_notional += strike_gex
 
         c_id = f"{symbol}_{dte_days}D_{int(k)}C"
         p_id = f"{symbol}_{dte_days}D_{int(k)}P"
@@ -131,7 +131,7 @@ def build_chain(
                 "strike": round(k, 2),
                 "dte": dte_days,
                 "call": OptionQuote(c_id, symbol, "CALL", k, dte_days, iv, call_px, cd, cg, ct, cv, call_oi).to_dict(),
-                "put": OptionQuote(p_id, symbol, "PUT", k, dte_days, iv + 0.018, put_px, pd, pg, pt, pv, put_oi).to_dict(),
+                "put": OptionQuote(p_id, symbol, "PUT", k, dte_days, iv, put_px, pd, pg, pt, pv, put_oi).to_dict(),
             }
         )
         gex_profile.append({
@@ -142,12 +142,12 @@ def build_chain(
     return rows, net_gamma_notional, gex_profile
 
 
-def build_term_chains(symbol: str, spot: float, base_iv: float, sentiment: float) -> tuple[dict[str, list[dict]], float, list[dict]]:
+def build_term_chains(symbol: str, spot: float, base_iv: float, sentiment: float, risk_free: float = 0.042) -> tuple[dict[str, list[dict]], float, list[dict]]:
     chains: dict[str, list[dict]] = {}
     main_gex = 0.0
     main_profile: list[dict] = []
     for dte in EXPIRIES:
-        rows, gex, prof = build_chain(symbol, spot, base_iv, sentiment, dte_days=dte)
+        rows, gex, prof = build_chain(symbol, spot, base_iv, sentiment, dte_days=dte, risk_free=risk_free)
         chains[str(dte)] = rows
         if dte == 21:
             main_gex = gex

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import Optional
 
@@ -76,7 +77,7 @@ DISRUPTION_PRESETS: dict[str, DisruptionTemplate] = {
         headline="FED PIVOT: Emergency rate cut & liquidity backstop unleashed — equities, gold, bonds and BTC catch massive bid.",
         fv_shock=0.048,
         sentiment=0.82,
-        vol_fear=0.75,
+        vol_fear=0.15,
     ),
     "earnings_beat_weak_guide": DisruptionTemplate(
         code="earnings_beat_weak_guide",
@@ -366,24 +367,34 @@ class DisruptionEngine:
         lower = clean.lower()
         tokens = {w.strip(".,!?:;\"'()—–-") for w in lower.split()}
 
-        # Detect target asset if AUTO.
+        # Detect target asset if AUTO using whole-word boundary matching so "bankrupt" != "bank".
         primary = target_symbol.upper() if target_symbol and target_symbol.upper() in ({*SYMBOLS, "ALL"}) else "AUTO"
         if primary == "AUTO":
             best_sym, best_hits = "ALL", 0
             for a in ASSETS:
-                hits = sum(1 for kw in a.keywords if kw in lower)
+                hits = sum(1 for kw in a.keywords if re.search(rf"\b{re.escape(kw)}\b", lower))
                 if hits > best_hits:
                     best_sym, best_hits = a.symbol, hits
             primary = best_sym
 
-        ethics_hits = len(tokens & _ETHICS_WORDS)
-        war_hits = len(tokens & _WAR_WORDS)
-        bull_hits = len(tokens & _BULL_WORDS)
-        bear_hits = len(tokens & _BEAR_WORDS)
-        hike_hits = len(tokens & _RATE_HIKE_WORDS)
-        cut_hits = len(tokens & _RATE_CUT_WORDS)
-        sup_down = len(tokens & _SUPPLY_DOWN_WORDS)
-        sup_up = len(tokens & _SUPPLY_UP_WORDS)
+        norm_tokens = set(tokens)
+        for tok in list(tokens):
+            for suf in ("es", "ed", "ing", "s"):
+                if len(tok) > len(suf) + 2 and tok.endswith(suf):
+                    norm_tokens.add(tok[: -len(suf)])
+        if any(w in norm_tokens for w in ("bankrupt", "bankruptcy", "insolvent", "default", "crash", "collapse", "plunge", "tank")):
+            norm_tokens.add("crash")
+        if any(w in norm_tokens for w in ("explode", "skyrocket", "soar", "surge", "moon", "breakthrough", "rocket")):
+            norm_tokens.add("surge")
+
+        ethics_hits = len(norm_tokens & _ETHICS_WORDS)
+        war_hits = len(norm_tokens & _WAR_WORDS)
+        bull_hits = len(norm_tokens & _BULL_WORDS)
+        bear_hits = len(norm_tokens & _BEAR_WORDS)
+        hike_hits = len(norm_tokens & _RATE_HIKE_WORDS)
+        cut_hits = len(norm_tokens & _RATE_CUT_WORDS)
+        sup_down = len(norm_tokens & _SUPPLY_DOWN_WORDS)
+        sup_up = len(norm_tokens & _SUPPLY_UP_WORDS)
 
         category = "CUSTOM"
         esg_divest = False
@@ -419,7 +430,7 @@ class DisruptionEngine:
             category = "SUPPLY"
             base_shock = -0.065 if sup_up > sup_down else 0.072
             vol_delta = 0.90
-        elif "bank" in lower or "deposit" in lower or "credit" in lower:
+        elif re.search(r"\b(bank|banks|banking|deposit|deposits|credit|lender|insolvency)\b", lower) and primary in {"ALL", "JPM"}:
             category = "BANK"
             base_shock = -0.075
             primary = "JPM"

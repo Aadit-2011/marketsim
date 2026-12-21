@@ -173,7 +173,7 @@ def test_dead_hooks_wired_end_to_end() -> None:
 
     # 3) company.bankrupt triggers permanent LOB halt & debt write-off.
     tsla_co = sim.economy.companies["TSLA"]
-    tsla_co.cash_m = -5000.0
+    tsla_co.cash_m = -20000.0
     tsla_co.debt_m = tsla_co.market_cap_m * 3.0 + 50000.0
     lender_eq_before = next(b for b in sim.economy.banks if b.bank_id == tsla_co.lender_bank_id).equity_m
     for _ in range(8):

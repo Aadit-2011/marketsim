@@ -1,11 +1,20 @@
 from __future__ import annotations
 
+import random
 from collections import deque
 from dataclasses import dataclass, field
 from typing import Optional
 
 from .accounting import AccountingJournal
 from .valuation import PublicEarningsReport
+
+RATING_SPREAD_BPS: dict[str, float] = {
+    "AAA": 50.0, "AA": 80.0, "A": 115.0, "BBB": 175.0,
+    "BB": 320.0, "B": 520.0, "CCC": 850.0, "D": 1500.0,
+}
+
+# Exact cents per $1M ($1,000,000 * 100 cents).
+_CENTS_PER_M = 100_000_000
 
 
 @dataclass
@@ -340,11 +349,11 @@ class MacroEconomy:
     def __init__(self) -> None:
         self.journal = AccountingJournal()
         self.companies: dict[str, CompanyFinancials] = {
-            "NVDA": CompanyFinancials("NVDA", "Nvidia Corp (Sim)", "Semiconductors", 29600, 35000, 14500, 38500, 8400, 1.0, 24500, 0.03, 84, 0.85, 0.35, 1.25, release_offset=8, debt_coupon_pct=4.1, lender_bank_id="bank_1"),
-            "AAPL": CompanyFinancials("AAPL", "Apple Inc (Sim)", "Consumer Tech", 164000, 94900, 65000, 65100, 97000, 1.0, 15200, 0.44, 78, 0.55, 0.30, 1.35, release_offset=20, debt_coupon_pct=3.8, lender_bank_id="bank_1"),
-            "TSLA": CompanyFinancials("TSLA", "Tesla Inc (Sim)", "EV / Robotics", 121000, 25200, 22400, 33600, 12800, 1.05, 3200, 0.0, 72, 1.05, 0.25, 1.50, release_offset=32, debt_coupon_pct=4.8, lender_bank_id="bank_2"),
-            "JPM": CompanyFinancials("JPM", "JPMorgan Chase (Sim)", "Banking", 316000, 42700, 24800, 98000, 52000, 1.0, 2820, 2.15, 76, -0.35, 0.15, 1.00, release_offset=44, debt_coupon_pct=4.4, lender_bank_id="bank_3"),
-            "LMT": CompanyFinancials("LMT", "Lockheed Martin (Sim)", "Aerospace & Defence", 122000, 17100, 14600, 3200, 19800, 0.98, 240, 2.55, 74, 0.25, 0.45, 0.35, release_offset=56, debt_coupon_pct=4.3, lender_bank_id="bank_2"),
+            "NVDA": CompanyFinancials("NVDA", "Nvidia Corp (Sim)", "Semiconductors", 29600, 35000, 22400, 38500, 8400, 1.0, 24500, 0.03, 84, 0.85, 0.35, 1.25, release_offset=8, debt_coupon_pct=4.1, lender_bank_id="bank_1"),
+            "AAPL": CompanyFinancials("AAPL", "Apple Inc (Sim)", "Consumer Tech", 164000, 94900, 69500, 65100, 97000, 1.0, 15200, 0.44, 78, 0.55, 0.30, 1.35, release_offset=20, debt_coupon_pct=3.8, lender_bank_id="bank_1"),
+            "TSLA": CompanyFinancials("TSLA", "Tesla Inc (Sim)", "EV / Robotics", 121000, 25200, 22100, 33600, 12800, 1.05, 3200, 0.0, 72, 1.05, 0.25, 1.50, release_offset=32, debt_coupon_pct=4.8, lender_bank_id="bank_2"),
+            "JPM": CompanyFinancials("JPM", "JPMorgan Chase (Sim)", "Banking", 316000, 42700, 29400, 98000, 52000, 1.0, 2820, 2.15, 76, -0.35, 0.15, 1.00, release_offset=44, debt_coupon_pct=4.4, lender_bank_id="bank_3"),
+            "LMT": CompanyFinancials("LMT", "Lockheed Martin (Sim)", "Aerospace & Defence", 122000, 17100, 14900, 3200, 19800, 0.98, 240, 2.55, 74, 0.25, 0.45, 0.35, release_offset=56, debt_coupon_pct=4.3, lender_bank_id="bank_2"),
         }
         self.cohorts: list[HouseholdCohort] = [
             HouseholdCohort("lower", "Lower Income", 30.0, 91.5, 32.0, 2.4, 14.0, 0.88, 56.0, 0.45),
@@ -352,10 +361,11 @@ class MacroEconomy:
             HouseholdCohort("upper", "Upper-Middle", 20.0, 98.1, 138.0, 52.0, 185.0, 0.54, 74.0, 0.25),
             HouseholdCohort("high", "High Income", 8.0, 99.0, 385.0, 240.0, 290.0, 0.32, 81.0, 0.20),
         ]
+        # Exact t=0 balance sheets: loans + reserves + bonds == deposits + equity.
         self.banks: list[CommercialBank] = [
-            CommercialBank("bank_1", "First National Bank", 280000, 215000, 42000, 32000, 82.0, 1.4, 54000.0, 9.5, 0.0, 0.36),
-            CommercialBank("bank_2", "Apex Commercial Bank", 195000, 162000, 24000, 20500, 77.0, 1.9, 68000.0, 14.5, 0.0, 0.58),
-            CommercialBank("bank_3", "Mercantile Trust", 130000, 108000, 15500, 12800, 74.0, 2.3, 31000.0, 8.0, 0.0, 0.40),
+            CommercialBank("bank_1", "First National Bank", 279000.0, 215000.0, 42000.0, 32000.0, 82.0, 1.4, 54000.0, 9.5, 0.0, 0.36),
+            CommercialBank("bank_2", "Apex Commercial Bank", 233500.0, 162000.0, 24000.0, 20500.0, 77.0, 1.9, 68000.0, 14.5, 0.0, 0.58),
+            CommercialBank("bank_3", "Mercantile Trust", 141700.0, 108000.0, 15500.0, 12800.0, 74.0, 2.3, 31000.0, 8.0, 0.0, 0.40),
         ]
         self.cb = CentralBank()
         self.gov = GovPolicy()
@@ -454,40 +464,48 @@ class MacroEconomy:
 
     def apply_bank_shock(self, tick: int, severity: float = 0.35, target_idx: Optional[int] = None, parent_id: Optional[int] = None) -> list[dict]:
         out = []
+        sev = max(0.05, min(0.85, float(severity)))
         targets = [self.banks[target_idx]] if (target_idx is not None and 0 <= target_idx < len(self.banks)) else self.banks
-        parent = self.causal.record(tick, "BANK_RUN", "JPM", f"Deposit confidence shock (-{int(severity*60)} pts) hit banking sector.", "danger", [parent_id] if parent_id else None)
+        parent = self.causal.record(tick, "BANK_RUN", "JPM", f"Deposit confidence shock (-{int(sev*60)} pts) hit banking sector.", "danger", [parent_id] if parent_id else None)
         for b in targets:
-            if b.failed:
-                continue
-            b.confidence = max(5.0, b.confidence - severity * 48.0)
-            drain = b.deposits_m * min(0.32, severity * 0.25)
+            b.confidence = max(5.0, b.confidence - sev * 48.0)
+            drain = b.deposits_m * min(0.32, sev * 0.25)
+            # Balance-sheet conserving deposit outflow: -Deposits == -Reserves.
             b.deposits_m = max(0.0, b.deposits_m - drain)
-            b.reserves_m -= drain * 0.72
-            b.equity_m -= drain * 0.14
-            b.default_rate_pct = min(14.0, b.default_rate_pct + severity * 3.8)
+            b.reserves_m -= drain
+            b.default_rate_pct = min(16.0, b.default_rate_pct + sev * 3.2)
             safe_bank = max(self.banks, key=lambda x: x.confidence)
-            if safe_bank.bank_id != b.bank_id:
-                self.journal.record_deposit_flight(tick, b.bank_id, safe_bank.bank_id, int(drain * 100_000_000), parent.node_id)
-            if b.reserves_m < 0 or b.capital_ratio_pct < 3.0:
+            if safe_bank.bank_id != b.bank_id and drain > 0:
+                self.journal.record_deposit_flight(tick, b.bank_id, safe_bank.bank_id, int(drain * _CENTS_PER_M), parent.node_id)
+            if (b.reserves_m < -5000.0 or b.capital_ratio_pct < 3.0) and not b.failed:
                 b.failed = True
                 node = self.causal.record(tick, "BANK_FAIL", "JPM", f"{b.name} failed (cap {b.capital_ratio_pct:.1f}%, conf {b.confidence:.0f}).", "danger", [parent.node_id])
                 out.append(node.to_dict())
         return out
 
     def central_bank_bailout(self, tick: int, amount_m: float = 45000.0, parent_id: Optional[int] = None) -> dict:
+        amt = max(1000.0, min(500_000.0, float(amount_m)))
+        needy = [b for b in self.banks if b.failed or b.capital_ratio_pct < 8.5 or b.confidence < 60.0]
+        if not needy:
+            needy = list(self.banks)
+        # Split bailout budget across needy banks so total injected == amt exactly.
+        per_bank = amt / len(needy)
         rescued = []
-        for b in self.banks:
-            if b.failed or b.capital_ratio_pct < 7.5 or b.confidence < 50:
-                b.reserves_m += amount_m * 0.45
-                b.equity_m += amount_m * 0.22
-                b.emergency_borrowing_m += amount_m * 0.45
-                b.confidence = min(82.0, b.confidence + 28.0)
-                b.failed = False
-                self.journal.record_qe_purchase(tick, b.bank_id, int(amount_m * 0.45 * 100_000_000), parent_id)
-                rescued.append(b.name)
-        self.cb.qe_balance_b += amount_m / 1000.0
-        self.gov.debt_gdp_pct = min(180.0, self.gov.debt_gdp_pct + 2.4)
-        node = self.causal.record(tick, "BAILOUT", "JPM", f"Emergency liquidity backstop (${amount_m/1000:.1f}B) stabilized {', '.join(rescued) or 'sector'}.", "warn", [parent_id] if parent_id else None)
+        for b in needy:
+            b.reserves_m += per_bank
+            b.emergency_borrowing_m += per_bank
+            # Recapitalize weak equity modestly if insolvent, keeping accounting balanced.
+            if b.capital_ratio_pct < 6.0:
+                recap = per_bank * 0.25
+                b.equity_m += recap
+                self.journal.post(tick, "RECAP", "gov:tga", f"bank:{b.bank_id}:equity", int(recap * _CENTS_PER_M), parent_id, "equity recap")
+            b.confidence = min(84.0, b.confidence + 28.0)
+            b.failed = False
+            self.journal.record_qe_purchase(tick, b.bank_id, int(per_bank * _CENTS_PER_M), parent_id)
+            rescued.append(b.name)
+        self.cb.qe_balance_b = round(self.cb.qe_balance_b + amt / 1000.0, 1)
+        self.gov.debt_gdp_pct = round(min(220.0, self.gov.debt_gdp_pct + (amt / max(self.nominal_gdp_b * 1000.0, 1.0)) * 100.0), 1)
+        node = self.causal.record(tick, "BAILOUT", "JPM", f"Emergency liquidity backstop (${amt/1000:.1f}B) split across {', '.join(rescued)}.", "warn", [parent_id] if parent_id else None)
         return node.to_dict()
 
     def bank_network_edges(self) -> list[dict]:
@@ -503,76 +521,104 @@ class MacroEconomy:
             edges.append({"source": "gov", "target": b.bank_id, "weight_b": round(b.bond_holdings_m / 1000.0, 1), "kind": "bonds", "stress": b.mtm_bond_loss_m > b.equity_m * 0.35})
         return edges
 
-    def step(self, tick: int, marks: dict[str, float], vix: float, oil_chg_pct: float, spy_chg_pct: float) -> tuple[list[dict], list[dict]]:
+    def _compute_gini(self) -> float:
+        """Compute discrete Gini coefficient across the 4 household income/wealth cohorts."""
+        pts = sorted((h.avg_income_k + h.savings_k * 0.04, h.share_pct / 100.0) for h in self.cohorts)
+        total_w = sum(val * w for val, w in pts)
+        if total_w <= 0:
+            return 0.40
+        cum_pop, cum_w, area = 0.0, 0.0, 0.0
+        for val, w in pts:
+            next_pop = cum_pop + w
+            next_w = cum_w + (val * w) / total_w
+            area += 0.5 * (cum_w + next_w) * (next_pop - cum_pop)
+            cum_pop, cum_w = next_pop, next_w
+        return round(max(0.15, min(0.85, 1.0 - 2.0 * area)), 3)
+
+    def step(
+        self, tick: int, marks: dict[str, float], vix: float, oil_chg_pct: float,
+        spy_chg_pct: float, rng: Optional[random.Random] = None,
+    ) -> tuple[list[dict], list[dict]]:
         """Advance closed-loop economy. Returns (events_to_emit, lob_actions)."""
         emitted: list[dict] = []
-        lob_actions: list[dict] = []  # e.g. {"symbol": "TLT", "side": "SELL", "qty": 40, "tag": "FIRE_SALE"}
+        lob_actions: list[dict] = []
         self.score_due_claims(tick, marks)
         if tick % 4 != 0:
             return emitted, lob_actions
 
-        # 1) Inflation
-        oil_push = oil_chg_pct * 0.045
-        fiscal_push = (self.gov.spending_idx - 100.0) * 0.032
-        rate_drag = (self.cb.policy_rate_pct - 3.5) * 0.14
-        tight_labor = max(-1.2, (4.5 - self.unemployment_pct) * 0.22)
-        target_inf = max(-1.5, min(14.0, 2.1 + oil_push + fiscal_push + tight_labor - rate_drag))
-        self.inflation_pct = round(0.84 * self.inflation_pct + 0.16 * target_inf, 2)
+        g_noise = rng.gauss(0.0, 0.22) if rng else 0.0
+        cpi_noise = rng.gauss(0.0, 0.14) if rng else 0.0
+        u_noise = rng.gauss(0.0, 0.10) if rng else 0.0
 
-        # 2) Household demand & unemployment (with SFC payroll/consumption/tax entries)
+        # 1) Inflation (with realistic persistence so 1970s/2022 inflation doesn't evaporate in 20 ticks)
+        oil_push = oil_chg_pct * 0.055
+        fiscal_push = (self.gov.spending_idx - 100.0) * 0.032
+        rate_drag = (self.cb.policy_rate_pct - 3.5) * 0.12
+        tight_labor = max(-1.2, (4.5 - self.unemployment_pct) * 0.22)
+        target_inf = max(-1.5, min(14.0, 2.2 + oil_push + fiscal_push + tight_labor - rate_drag + cpi_noise))
+        self.inflation_pct = round(max(-2.0, min(15.0, 0.92 * self.inflation_pct + 0.08 * target_inf)), 2)
+
+        # 2) Household demand & unemployment (with exact $M -> cents SFC flows)
         rate_hit = max(0.0, self.cb.policy_rate_pct - 3.0) * 0.18
         tax_hit = (self.gov.income_tax_pct - 24.0) * 0.10
+        reg_hit = (self.gov.regulation_idx - 50.0) * 0.015
         ext_boost = (self.gov.external_demand_idx - 100.0) * 0.08
-        target_growth = max(-6.5, min(7.5, 2.4 + ext_boost + (self.gov.spending_idx - 100.0) * 0.04 - rate_hit - tax_hit - max(0.0, self.inflation_pct - 3.5) * 0.35 - max(0.0, vix - 26.0) * 0.06))
-        self.gdp_growth_pct = round(0.82 * self.gdp_growth_pct + 0.18 * target_growth, 2)
+        target_growth = max(-6.5, min(7.5, 2.4 + ext_boost + (self.gov.spending_idx - 100.0) * 0.04 - rate_hit - tax_hit - reg_hit - max(0.0, self.inflation_pct - 3.5) * 0.35 - max(0.0, vix - 28.0) * 0.05 + g_noise))
+        self.gdp_growth_pct = round(0.84 * self.gdp_growth_pct + 0.16 * target_growth, 2)
         self.nominal_gdp_b = round(self.nominal_gdp_b * (1.0 + (self.gdp_growth_pct + self.inflation_pct) / 100.0 / 90.0), 1)
-        target_unemp = max(2.8, min(18.0, 4.2 + max(-1.0, -self.gdp_growth_pct * 0.85) + max(0.0, (self.cb.policy_rate_pct - 4.5) * 0.25)))
-        self.unemployment_pct = round(0.85 * self.unemployment_pct + 0.15 * target_unemp, 2)
+        target_unemp = max(2.8, min(18.0, 4.2 + max(-1.0, -self.gdp_growth_pct * 0.85) + max(0.0, (self.cb.policy_rate_pct - 4.5) * 0.25) + max(0.0, (self.gov.regulation_idx - 50.0) * 0.02) + u_noise))
+        self.unemployment_pct = round(0.86 * self.unemployment_pct + 0.14 * target_unemp, 2)
 
         demand_mult = 0.0
         for h in self.cohorts:
             h.employment_pct = max(65.0, min(99.5, 100.0 - self.unemployment_pct * (1.9 if h.cohort_id == "lower" else (1.0 if h.cohort_id == "middle" else 0.45))))
-            h.confidence = max(12.0, min(95.0, 72.0 - max(0.0, self.inflation_pct - 2.5) * 4.2 - max(0.0, self.unemployment_pct - 4.2) * 3.8 + max(-8.0, min(8.0, spy_chg_pct * 0.6))))
+            h.confidence = max(12.0, min(95.0, 72.0 - max(0.0, self.inflation_pct - 2.5) * 4.2 - max(0.0, self.unemployment_pct - 4.2) * 3.8 + max(-8.0, min(8.0, spy_chg_pct * 0.5))))
             net_inc = h.avg_income_k * (1.0 - self.gov.income_tax_pct / 100.0) * (h.employment_pct / 100.0)
             eff_rate = 0.042 * (1.0 - h.floating_debt_share) + (self.cb.policy_rate_pct / 100.0) * h.floating_debt_share
             disp = max(5.0, net_inc - h.debt_k * eff_rate)
             spend = disp * h.mpc * (0.85 + 0.30 * (h.confidence / 100.0))
             h.savings_k = max(0.0, h.savings_k + (disp - spend) / 60.0)
             demand_mult += (spend / max(h.avg_income_k, 1.0)) * (h.share_pct / 100.0)
-            # Post scaled balanced SFC consumption & tax flows ($M -> cents)
-            self.journal.record_tax(tick, f"hh:{h.cohort_id}:deposit", int(max(1, h.avg_income_k * h.share_pct * self.gov.income_tax_pct * 20_000)), "income tax")
-            self.journal.record_gov_spending(tick, f"hh:{h.cohort_id}:deposit", int(max(1, self.gov.spending_idx * h.share_pct * 45_000)), "fiscal transfer")
+            # Scaled balanced SFC income tax & fiscal transfer flows ($M -> exact cents).
+            tax_m = max(0.1, h.avg_income_k * h.share_pct * self.gov.income_tax_pct * 0.00025)
+            xfer_m = max(0.1, self.gov.spending_idx * h.share_pct * 0.0042)
+            self.journal.record_tax(tick, f"hh:{h.cohort_id}:deposit", int(tax_m * _CENTS_PER_M), "income tax")
+            self.journal.record_gov_spending(tick, f"hh:{h.cohort_id}:deposit", int(xfer_m * _CENTS_PER_M), "fiscal transfer")
         self.consumer_confidence = round(sum(h.confidence * h.share_pct for h in self.cohorts) / 100.0, 1)
 
-        # 3) Mark-to-market Bank Bond Books (organic SVB 2023 physics!) & Bank Runs / Fire-Sales
-        yield_delta_pp = max(0.0, self.ten_year_yield_pct - self.base_yield_10y_pct)
+        # 3) Signed Mark-to-market Bank Bond Books (losses when yields rise, gains when yields fall!)
+        yield_delta_pp = self.ten_year_yield_pct - self.base_yield_10y_pct
         failed_cnt = 0
         for b in self.banks:
+            b.mtm_bond_loss_m = round(b.bond_holdings_m * (yield_delta_pp / 100.0) * b.bond_duration_yrs, 1)
             if b.failed:
                 failed_cnt += 1
                 continue
-            b.mtm_bond_loss_m = round(b.bond_holdings_m * (yield_delta_pp / 100.0) * b.bond_duration_yrs, 1)
             target_def = max(0.6, min(12.0, 1.2 + max(0.0, self.unemployment_pct - 4.0) * 0.55 + max(0.0, self.cb.policy_rate_pct - 4.0) * 0.32))
-            b.default_rate_pct = 0.8 * b.default_rate_pct + 0.2 * target_def
-            loss = b.loans_m * (b.default_rate_pct / 100.0) * 0.015
-            nim = b.loans_m * max(0.005, (self.cb.policy_rate_pct - 1.2) / 100.0) * 0.01
+            b.default_rate_pct = 0.85 * b.default_rate_pct + 0.15 * target_def
+            loss = b.loans_m * (b.default_rate_pct / 100.0) * 0.008
+            nim = b.loans_m * max(0.005, (self.cb.policy_rate_pct - 1.2) / 100.0) * 0.006
             b.equity_m = max(0.0, b.equity_m + nim - loss)
+            # Slow organic deposit growth with economy / rates.
+            b.deposits_m = max(1000.0, b.deposits_m * (1.0 + (self.gdp_growth_pct - 1.0) / 100.0 / 120.0))
             if loss > 10:
-                self.journal.record_loan_default(tick, b.bank_id, "firm:NVDA", int(loss * 100_000))
+                borrowers = [sym for sym, c in self.companies.items() if c.lender_bank_id == b.bank_id] or ["AAPL"]
+                per_loss = int((loss / len(borrowers)) * _CENTS_PER_M)
+                for bsym in borrowers:
+                    self.journal.record_loan_default(tick, b.bank_id, f"firm:{bsym}", per_loss)
             if b.confidence < 48.0:
                 run_frac = ((48.0 - b.confidence) / 48.0) * 0.07 * (0.6 + b.uninsured_share)
                 run_amt = b.deposits_m * run_frac
                 b.deposits_m = max(0.0, b.deposits_m - run_amt)
                 b.reserves_m -= run_amt
-                # Fire-sale TLT onto the real LOB when reserves get tight!
                 if b.reserve_ratio_pct < 8.0 and b.bond_holdings_m > 5000:
                     lob_actions.append({"symbol": "TLT", "side": "SELL", "qty": 65, "tag": "FIRE_SALE"})
                     b.bond_holdings_m = max(0.0, b.bond_holdings_m - 1800.0)
                     b.reserves_m += 1650.0
                     n_fs = self.causal.record(tick, "FIRE_SALE", "TLT", f"{b.name} fire-sold TLT bonds to raise cash reserves.", "warn")
                     emitted.append({"kind": "FIRE_SALE", "symbol": "TLT", "message": n_fs.summary, "severity": "warn"})
-            mtm_pen = max(0.0, (b.mtm_bond_loss_m / max(b.equity_m, 1.0)) * 2.2)
-            b.confidence = max(5.0, min(96.0, b.confidence + (0.55 if b.capital_ratio_pct > 8.5 else -1.6) - mtm_pen - failed_cnt * 1.1))
+            mtm_pen = max(0.0, (max(0.0, b.mtm_bond_loss_m) / max(b.equity_m, 1.0)) * 2.4)
+            b.confidence = max(5.0, min(96.0, b.confidence + (0.45 if b.capital_ratio_pct > 8.5 else -1.6) - mtm_pen - failed_cnt * 1.1))
             if b.reserves_m < -5000 or b.capital_ratio_pct < 3.0:
                 b.failed = True
                 failed_cnt += 1
@@ -580,8 +626,8 @@ class MacroEconomy:
                 emitted.append({"kind": "BANK_FAIL", "symbol": "JPM", "message": n.summary, "severity": "danger"})
 
         avg_bank_conf = sum(b.confidence for b in self.banks) / len(self.banks)
-        self.credit_spread_bps = round(max(65.0, min(850.0, 95.0 + max(0.0, 80.0 - avg_bank_conf) * 6.5 + failed_cnt * 140.0 + max(0.0, vix - 18.0) * 3.8)), 1)
-        self.financial_stress = round(max(5.0, min(100.0, (vix - 12.0) * 1.15 + max(0.0, self.credit_spread_bps - 100.0) * 0.14 + failed_cnt * 24.0)), 1)
+        self.credit_spread_bps = round(max(65.0, min(850.0, 95.0 + max(0.0, 80.0 - avg_bank_conf) * 6.5 + failed_cnt * 140.0 + max(0.0, vix - 18.0) * 3.0)), 1)
+        self.financial_stress = round(max(5.0, min(100.0, (vix - 12.0) * 1.05 + max(0.0, self.credit_spread_bps - 100.0) * 0.12 + failed_cnt * 22.0)), 1)
         self.recession_prob_pct = round(max(3.0, min(97.0, 12.0 + max(0.0, 2.0 - self.gdp_growth_pct) * 14.0 + max(0.0, self.financial_stress - 30.0) * 0.65 + (12.0 if self.ten_year_yield_pct < self.cb.policy_rate_pct else 0.0))), 1)
 
         # 4) Central Bank decision + real QE TLT bid on the exchange
@@ -594,39 +640,44 @@ class MacroEconomy:
                 if delta_r < -0.20 and self.financial_stress > 40:
                     lob_actions.append({"symbol": "TLT", "side": "BUY", "qty": 45, "tag": "CB_QE"})
 
-        self.ten_year_yield_pct = round(max(0.5, min(12.0, self.cb.policy_rate_pct * 0.58 + self.inflation_pct * 0.42 + 0.65 - (self.financial_stress / 100.0) * 0.7)), 2)
+        target_10y = max(0.5, min(12.0, self.cb.policy_rate_pct * 0.58 + self.inflation_pct * 0.42 + 0.65 - (self.financial_stress / 100.0) * 0.5))
+        self.ten_year_yield_pct = round(0.90 * self.ten_year_yield_pct + 0.10 * target_10y, 2)
 
-        # 5) Firms: payroll, consumption, debt refinancing, public quarterly releases, buybacks & bankruptcy!
+        # 5) Firms: calibrated demand, rating-tiered debt coupons, realistic cash accrual & multi-cohort payroll
         for sym, c in self.companies.items():
             if c.bankrupt:
                 continue
-            d_factor = (0.78 + demand_mult * 0.36) * (self.gov.external_demand_idx / 100.0)
-            c.utilization = max(0.55, min(1.0, 0.82 * d_factor))
-            oil_drag = max(0.0, oil_chg_pct) * c.oil_exposure * 0.0025
-            reg_drag = (self.gov.regulation_idx - 50.0) * 0.0008
-            c.revenue_q_m = max(100.0, c.revenue_q_m * (0.988 + 0.012 * d_factor + (0.004 if self.gdp_growth_pct > 2.5 else -0.004)))
-            c.opex_q_m = max(80.0, c.opex_q_m * (1.0 + oil_drag + reg_drag))
-            # Gradual debt refinancing toward live policy_rate + credit_spread
-            c.debt_coupon_pct = 0.94 * c.debt_coupon_pct + 0.06 * (self.cb.policy_rate_pct + self.credit_spread_bps / 100.0)
+            d_factor = (0.89 + demand_mult * 0.22) * (self.gov.external_demand_idx / 100.0)
+            c.utilization = max(0.55, min(1.0, 0.84 * d_factor))
+            oil_drag = max(0.0, oil_chg_pct) * c.oil_exposure * 0.0020
+            reg_drag = (self.gov.regulation_idx - 50.0) * 0.0004
+            c.revenue_q_m = max(500.0, c.revenue_q_m * (0.996 + 0.004 * d_factor + (0.0015 if self.gdp_growth_pct > 2.2 else -0.0015)))
+            c.opex_q_m = max(350.0, c.opex_q_m * (1.0 + oil_drag + reg_drag))
+            # Rating-tiered debt refinancing spread (AAA pays far less than CCC!).
+            firm_spread_pct = RATING_SPREAD_BPS.get(c.credit_rating, 175.0) / 100.0
+            c.debt_coupon_pct = 0.92 * c.debt_coupon_pct + 0.08 * (self.cb.policy_rate_pct + firm_spread_pct)
             c.interest_exp_q_m = c.debt_m * (c.debt_coupon_pct / 100.0) / 4.0
             ebt = c.revenue_q_m - c.opex_q_m - c.interest_exp_q_m
             corp_tax = max(0.0, ebt * (self.gov.corp_tax_pct / 100.0))
             c.net_income_q_m = ebt - corp_tax
-            c.cash_m += c.net_income_q_m * 0.10
+            # Accrue ~1/16 of quarterly net income per 4-tick step (~100% per 64-tick quarter) minus dividend payout!
+            div_drain_m = (c.market_cap_m * (c.dividend_yield_pct / 100.0)) / 64.0
+            c.cash_m += (c.net_income_q_m / 16.0) - div_drain_m
             c.last_eps = c.net_income_q_m / max(c.shares_m, 1.0)
             px = marks.get(sym, 100.0)
             c.market_cap_m = px * c.shares_m
             c.pe_ratio = min(199.0, max(1.0, px / max(0.05, c.last_eps * 4.0)))
-            c.ceo_confidence = max(10.0, min(96.0, 68.0 + (c.net_income_q_m / max(c.revenue_q_m, 1.0)) * 75.0 - self.financial_stress * 0.28))
+            c.ceo_confidence = max(10.0, min(96.0, 68.0 + (c.net_income_q_m / max(c.revenue_q_m, 1.0)) * 75.0 - self.financial_stress * 0.25))
             c.update_rating()
 
-            # Balanced SFC wage + consumption + corp tax journal entries
-            self.journal.record_wage(tick, sym, "middle", int(c.opex_q_m * 100_000))
-            self.journal.record_consumption(tick, "middle", sym, int(c.revenue_q_m * 100_000))
+            # Balanced SFC wage + consumption distributed across ALL 4 household cohorts by population share.
+            for h in self.cohorts:
+                w_share = h.share_pct / 100.0
+                self.journal.record_wage(tick, sym, h.cohort_id, int(c.opex_q_m * 0.01 * w_share * _CENTS_PER_M))
+                self.journal.record_consumption(tick, h.cohort_id, sym, int(c.revenue_q_m * 0.01 * w_share * _CENTS_PER_M))
             if corp_tax > 1:
-                self.journal.record_tax(tick, f"firm:{sym}:deposit", int(corp_tax * 100_000), f"{sym} corp tax")
+                self.journal.record_tax(tick, f"firm:{sym}:deposit", int(corp_tax * 0.01 * _CENTS_PER_M), f"{sym} corp tax")
 
-            # Publish public quarterly report strictly on scheduled release tick (zero look-ahead!)
             if tick % 64 == c.release_offset:
                 self.quarter_counter += 1
                 rep = self._snapshot_report(c, tick)
@@ -636,11 +687,11 @@ class MacroEconomy:
                 c.revenue_history = c.revenue_history[-16:]
                 st_word = "BULL" if rep.rev_growth_yoy > 0.02 and rep.eps_q > 0 else "BEAR"
                 self.queue_article(tick, "the_ledger", f"{sym} Q{rep.quarter} Released", f"EPS ${rep.eps_q:.2f} | Rev ${rep.revenue_q_m:,.0f}M ({rep.rev_growth_yoy*100:+.1f}%) | Rating {rep.credit_rating}.", sym, 0.94, "EARNINGS", st_word, px)
-                if c.utilization < 0.74:
+                if c.utilization < 0.78:
                     c.low_util_quarters += 1
                 else:
                     c.low_util_quarters = 0
-                if (c.net_income_q_m < 0 or c.low_util_quarters >= 2) and c.employees > 10000:
+                if (c.net_income_q_m < 0 or c.low_util_quarters >= 2) and c.utilization < 0.92 and c.employees > 10000:
                     cuts = max(500, int(c.employees * 0.04))
                     c.employees -= cuts
                     c.opex_q_m *= 0.96
@@ -649,15 +700,15 @@ class MacroEconomy:
                 elif c.cash_m > c.opex_q_m * 2.4 and c.pe_ratio < 18.0:
                     lob_actions.append({"symbol": sym, "side": "BUY", "qty": 30, "tag": "BUYBACK"})
 
-            if c.cash_m < 0 and c.debt_m > c.market_cap_m * 1.4:
+            if c.cash_m < -c.revenue_q_m * 0.5 and (c.debt_m > c.market_cap_m * 0.9 or c.cash_m < -c.debt_m):
                 c.bankrupt = True
                 c.update_rating()
                 bk = next((b for b in self.banks if b.bank_id == c.lender_bank_id), None)
                 if bk:
                     lgd = c.debt_m * 0.55
                     bk.equity_m = max(0.0, bk.equity_m - lgd * 0.25)
-                    self.journal.record_loan_default(tick, bk.bank_id, f"firm:{sym}", int(lgd * 100_000))
-                n = self.causal.record(tick, "BANKRUPTCY", sym, f"{c.name} entered restructuring — trading halted.", "danger")
+                    self.journal.record_loan_default(tick, bk.bank_id, f"firm:{sym}", int(lgd * _CENTS_PER_M))
+                n = self.causal.record(tick, "BANKRUPTCY", sym, f"{c.name} entered restructuring - trading halted.", "danger")
                 emitted.append({"kind": "BANKRUPTCY", "symbol": sym, "message": n.summary, "severity": "danger"})
                 lob_actions.append({"symbol": sym, "side": "HALT_DELIST", "qty": 0, "tag": "BANKRUPT"})
 
@@ -665,7 +716,7 @@ class MacroEconomy:
         self.gov.deficit_gdp_pct = round(max(-3.0, min(18.0, 2.8 + (self.gov.spending_idx - 100.0) * 0.11 - (self.gov.corp_tax_pct - 21.0) * 0.08 - (self.gov.income_tax_pct - 24.0) * 0.12 + max(0.0, self.unemployment_pct - 4.5) * 0.55)), 1)
         self.gov.debt_gdp_pct = round(max(10.0, min(220.0, self.gov.debt_gdp_pct + self.gov.deficit_gdp_pct / 45.0)), 1)
         self.money_supply_b = round(sum(b.deposits_m for b in self.banks) / 1000.0 + self.cb.qe_balance_b * 0.5, 1)
-        self.gini = round(max(0.24, min(0.68, 0.41 + max(-0.08, min(0.12, spy_chg_pct * 0.0025)) - (self.gov.income_tax_pct - 24.0) * 0.002)), 3)
+        self.gini = self._compute_gini()
         self._push_history(tick)
         return emitted, lob_actions
 
@@ -701,7 +752,7 @@ class MacroEconomy:
             {"id": "biz_conf", "label": "Business Conf", "value": f"{self.business_confidence:.1f}", "group": "Society", "tone": "pos" if self.business_confidence > 65 else "warn"},
             {"id": "gini", "label": "Gini Inequality", "value": f"{self.gini:.3f}", "group": "Society", "tone": "warn" if self.gini > 0.45 else "neutral"},
             {"id": "savings", "label": "Avg Household Sav", "value": f"${avg_save:,.1f}k", "group": "Society", "tone": "neutral"},
-            {"id": "mkt_cap", "label": "Tracked Mkt Cap", "value": f"${total_market_cap_m/1000:,.2f}T", "group": "Markets", "tone": "neutral"},
+            {"id": "mkt_cap", "label": "Tracked Mkt Cap", "value": f"${total_market_cap_m/1_000_000:,.2f}T", "group": "Markets", "tone": "neutral"},
             {"id": "avg_pe", "label": "Aggregate P/E", "value": f"{avg_pe:.1f}x", "group": "Markets", "tone": "neutral"},
             {"id": "short_int", "label": "Short Interest", "value": f"{short_int_pct:.1f}%", "group": "Markets", "tone": "warn" if short_int_pct > 15 else "neutral"},
             {"id": "liq", "label": "Avg Spread", "value": f"{avg_spread_bps:.1f} bp", "group": "Markets", "tone": "pos" if avg_spread_bps < 40 else "warn"},

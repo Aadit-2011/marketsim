@@ -62,9 +62,9 @@ class LLMConfig:
 
     @classmethod
     def from_env(cls) -> "LLMConfig":
-        base_url = (os.getenv("MARKETSIM_LLM_BASE_URL") or os.getenv("OPENAI_BASE_URL") or "https://atlas-oracle.taila132ca.ts.net/v1").rstrip("/")
+        base_url = (os.getenv("MARKETSIM_LLM_BASE_URL") or os.getenv("OPENAI_BASE_URL") or "http://localhost:11434/v1").rstrip("/")
         api_key = (os.getenv("MARKETSIM_LLM_API_KEY") or os.getenv("OMNIROUTE_API_KEY") or os.getenv("OPENAI_API_KEY") or "").strip()
-        default_m = (os.getenv("MARKETSIM_LLM_MODEL") or os.getenv("OPENAI_MODEL") or "atlas-main-v5").strip()
+        default_m = (os.getenv("MARKETSIM_LLM_MODEL") or os.getenv("OPENAI_MODEL") or "").strip()
         eo_raw = os.getenv("MARKETSIM_LLM_EVENT_ONLY", "true").strip().lower()
         return cls(
             base_url=base_url,
@@ -160,13 +160,15 @@ class OpenAICompatClient:
             self.config.max_tokens_session = max(0, int(max_tokens_session))
         self.last_error = ""
         if save_env:
+            def _clean_env(val: str) -> str:
+                return str(val).replace("\r", "").replace("\n", "").strip()
             env_path = Path(__file__).resolve().parent.parent.parent / ".env"
             lines = [
-                f"MARKETSIM_LLM_BASE_URL={self.config.base_url}",
-                f"MARKETSIM_LLM_API_KEY={self.config.api_key}",
-                f"MARKETSIM_MODEL_FAST={self.config.model_fast}",
-                f"MARKETSIM_MODEL_WORKHORSE={self.config.model_workhorse}",
-                f"MARKETSIM_MODEL_FRONTIER={self.config.model_frontier}",
+                f"MARKETSIM_LLM_BASE_URL={_clean_env(self.config.base_url)}",
+                f"MARKETSIM_LLM_API_KEY={_clean_env(self.config.api_key)}",
+                f"MARKETSIM_MODEL_FAST={_clean_env(self.config.model_fast)}",
+                f"MARKETSIM_MODEL_WORKHORSE={_clean_env(self.config.model_workhorse)}",
+                f"MARKETSIM_MODEL_FRONTIER={_clean_env(self.config.model_frontier)}",
                 f"MARKETSIM_LLM_MIN_INTERVAL_SEC={self.config.min_interval_sec}",
                 f"MARKETSIM_LLM_MAX_CONCURRENCY={self.config.max_concurrency}",
                 f"MARKETSIM_LLM_EVENT_ONLY={str(self.config.event_only).lower()}",

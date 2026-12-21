@@ -195,7 +195,9 @@ class SpacedLLMScheduler:
                     self._on_decision(dec)
             except asyncio.CancelledError:
                 raise
-            except Exception:
+            except Exception as exc:
+                import logging
+                logging.getLogger(__name__).warning("Scheduler loop error: %s", exc)
                 await asyncio.sleep(0.6)
 
     async def _execute_llm(
@@ -381,7 +383,7 @@ class SpacedLLMScheduler:
             if r5 > 0.4 or chg > 2.0:
                 action, stance, conf = "BUY", "BULL", 87
                 opt_trade = (sym, "CALL", 1)
-                post = f"{sym} ripping {chg:+.1f}% to ${px:,.2f}! Buying shares + 1C — squeeze those bears!"
+                post = f"{sym} {'ripping' if chg >= 0 else 'bouncing'} {chg:+.1f}% to ${px:,.2f}! Buying shares + 1C."
             elif rival and rival.stance == "BEAR":
                 action, stance, conf = "BUY", "BULL", 75
                 post = f"{rival.handle} keeps calling tops on {sym} (${px:,.2f}). Buying the dip out of spite."
@@ -416,7 +418,7 @@ class SpacedLLMScheduler:
             if chg < -5.0 or vix > 28:
                 if acc.shares_of(sym) > 0:
                     action, stance, conf, qty = "SELL", "BEAR", 72, max(1, min(acc.shares_of(sym), spec.lot_size))
-                post = f"Down {chg:.1f}% on {sym} (${px:,.2f}) with VIX at {vix:.1f} — trimming to protect sleep."
+                post = f"{'Down' if chg < 0 else 'Up'} {abs(chg):.1f}% on {sym} (${px:,.2f}) with VIX at {vix:.1f} - trimming to protect sleep."
             else:
                 post = f"Watching {sym} (${px:,.2f}) and GOLD (${tickers['GOLD']['price']:,.2f}) — staying cautious."
         elif p.agent_id == "llm_gamma":

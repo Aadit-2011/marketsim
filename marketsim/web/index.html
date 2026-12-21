@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>MarketSim v6 — Autonomous Financial & Economic Terminal</title>
-  <link rel="stylesheet" href="/static/styles.css?v=5.1" />
+  <title>MarketSim v0.7 — Autonomous Financial & Economic Terminal</title>
+  <link rel="stylesheet" href="/static/styles.css?v=7.0" />
 </head>
 <body>
   <div class="app-shell">
@@ -15,7 +15,7 @@
         <div class="brand-lockup">
           <span class="conn-dot" id="conn-dot" title="WebSocket status"></span>
           <span class="brand-name">MARKETSIM</span>
-          <span class="brand-ver">v6</span>
+          <span class="brand-ver">v0.7</span>
         </div>
         <div class="clock-chip">
           <span id="clk-day">D1</span>
@@ -54,7 +54,7 @@
           <span id="llm-label">RULES</span>
         </button>
         <button id="btn-cmd" class="btn-top hide-md" title="Command Palette">Ctrl+K</button>
-        <button id="btn-cb" class="btn-top hide-lg" title="Colorblind palette">CB</button>
+        <button id="btn-cb" class="btn-top hide-lg" title="Toggle colorblind-safe palette">Color</button>
         <button id="btn-toggle" class="btn-top btn-primary">Pause</button>
         <button id="btn-step" class="btn-top hide-md">Step</button>
         <select id="sel-speed" class="nl-select" title="Tick speed">
@@ -118,7 +118,7 @@
 
           <div class="two-col">
             <div class="card">
-              <div class="card-head"><h3>Macro Trajectory</h3><span class="mono tiny muted">GDP · CPI · Unemp · Stress</span></div>
+              <div class="card-head"><h3>Macro Trajectory</h3><span class="mono tiny muted">GDP · CPI · Unemp · Rate</span></div>
               <div class="canvas-box h-240"><canvas id="macro-canvas"></canvas></div>
             </div>
             <div class="card">
@@ -495,7 +495,7 @@
                 <div class="row gap-6">
                   <label class="chk" title="Zero-oracle mode"><input type="checkbox" id="chk-pure" /> PureAI</label>
                   <label class="chk"><input type="checkbox" id="chk-cal" checked /> Cal</label>
-                  <label class="chk"><input type="checkbox" id="chk-cb" checked /> CB</label>
+                  <label class="chk" title="LULD circuit breaker halts"><input type="checkbox" id="chk-cb" checked /> LULD</label>
                 </div>
               </div>
               <div id="shock-grid" class="shock-grid"></div>
@@ -514,7 +514,7 @@
                 <div class="muted tiny"><b>Real Historical CSV Replay</b> (upload 1 or multiple Yahoo/TradingView/Alpaca CSVs)</div>
                 <div class="row gap-6 wrap">
                   <select id="hist-sym-sel" class="nl-select"><option>NVDA</option><option>SPY</option><option>AAPL</option><option>TSLA</option><option>JPM</option><option>LMT</option><option>GOLD</option><option>OIL</option><option>TLT</option><option>BTC</option></select>
-                  <input id="hist-tpb" type="number" min="1" max="20" value="3" class="mini-input" style="width:56px" />
+                  <label class="field-inline"><span>Ticks/Bar</span><input id="hist-tpb" type="number" min="1" max="20" value="3" class="mini-input" style="width:52px" /></label>
                   <input id="hist-file" type="file" accept=".csv,text/csv" multiple class="grow tiny" />
                 </div>
                 <div class="row gap-6"><button id="btn-hist-load" class="btn-top btn-primary grow">Load CSV Replay</button><button id="btn-hist-stop" class="btn-top grow">Stop Replay</button></div>
@@ -545,8 +545,11 @@
 GET  /api/ext/book/{SYMBOL}?depth=12
 GET  /api/ext/account/{BOT_ID}
 POST /api/ext/order
+WS   /ws/ext?api_key=YOUR_KEY
 POST /api/multiverse/timelines
+POST /api/multiverse/montecarlo
 POST /api/multiverse/butterfly
+POST /api/causal/ablate/{NODE_ID}
 POST /api/economy/policy
 GET  /api/causal/trace/{NODE_ID}</pre>
   </dialog>
@@ -585,7 +588,7 @@ GET  /api/causal/trace/{NODE_ID}</pre>
     </form>
   </dialog>
 
-  <script src="/static/charts.js?v=5.2"></script>
-  <script src="/static/app.js?v=5.2"></script>
+  <script src="/static/charts.js?v=7.0"></script>
+  <script src="/static/app.js?v=7.0"></script>
 </body>
 </html>

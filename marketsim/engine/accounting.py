@@ -141,11 +141,18 @@ class AccountingJournal:
         self.post(tick, "QE_BONDS", "cb:bonds", f"bank:{bank_id}:bonds", amount_cents, parent_id, "QE buy TLT")
         self.post(tick, "QE_RESERVES", f"bank:{bank_id}:reserves", "cb:reserves_liab", amount_cents, parent_id, "QE reserves")
 
-    def record_trade_settlement(self, tick: int, buyer_id: str, seller_id: str, notional_cents: int, fee_cents: int, parent_id: Optional[int] = None) -> None:
+    def record_trade_settlement(
+        self, tick: int, buyer_id: str, seller_id: str, notional_cents: int,
+        taker_fee_cents: int, maker_rebate_cents: int = 0, taker_is_buyer: bool = True,
+        parent_id: Optional[int] = None,
+    ) -> None:
         self.post(tick, "TRADE", f"trader:{seller_id}:cash", f"trader:{buyer_id}:cash", notional_cents, parent_id)
-        if fee_cents > 0:
-            self.post(tick, "FEE", "exch:fees", f"trader:{buyer_id}:cash", fee_cents, parent_id)
-            self.post(tick, "FEE", "exch:fees", f"trader:{seller_id}:cash", fee_cents, parent_id)
+        taker_id = buyer_id if taker_is_buyer else seller_id
+        maker_id = seller_id if taker_is_buyer else buyer_id
+        if taker_fee_cents > 0:
+            self.post(tick, "FEE", "exch:fees", f"trader:{taker_id}:cash", taker_fee_cents, parent_id)
+        if maker_rebate_cents > 0:
+            self.post(tick, "REBATE", f"trader:{maker_id}:cash", "exch:fees", maker_rebate_cents, parent_id)
 
     def reset_flows(self) -> None:
         self.flow_matrix_cents.clear()

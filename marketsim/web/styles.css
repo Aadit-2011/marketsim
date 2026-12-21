@@ -398,3 +398,15 @@ html, body {
   .ind-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   #view-markets.active { overflow-y: auto; }
 }
+@media (max-width: 1120px) {
+  .topbar { flex-wrap: wrap; height: auto; padding: 6px 8px; gap: 6px; }
+  .nl-bar { order: 3; width: 100%; max-width: none; }
+  .ticker-strip { overflow-x: auto; }
+}
+@media (max-width: 680px) {
+  .top-left, .top-right { flex-wrap: wrap; gap: 4px; }
+  .clock-chip { display: none; }
+  .nl-bar { flex-wrap: wrap; }
+  .nl-bar input { min-width: 140px; flex: 1; }
+  .sidenav { inset: 86px auto 0 0; }
+}

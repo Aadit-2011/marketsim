@@ -272,6 +272,7 @@ window.MSCharts = (() => {
     plot(bids, upCol(), upFill(0.24)); plot(asks, dnCol(), dnFill(0.24));
     ctx.fillStyle = "#64748b"; ctx.font = "9px ui-monospace, Consolas, monospace";
     ctx.fillText(fmtPx(minP, sym), 6, H - 3); ctx.fillText(fmtPx(book.mid, sym), W / 2 - 20, H - 3); ctx.fillText(fmtPx(maxP, sym), W - 52, H - 3);
+    ctx.fillText(`${Math.round(maxC)}`, 4, 10); ctx.fillText(`${Math.round(maxC / 2)}`, 4, H / 2);
   }
 
   function drawSmileGex(canvas, prof, sym = "") {
@@ -402,6 +403,7 @@ window.MSCharts = (() => {
       ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(w - padR, y); ctx.stroke();
       ctx.fillText((val >= 0 ? "+" : "") + val.toFixed(1) + "%", 4, y + 3);
     }
+    const legStep = Math.max(90, cw / Math.max(1, tl.branches.length));
     tl.branches.forEach((b, bi) => {
       const col = cols[bi % cols.length];
       ctx.strokeStyle = col; ctx.lineWidth = 2; ctx.beginPath();
@@ -411,7 +413,7 @@ window.MSCharts = (() => {
       });
       ctx.stroke();
       ctx.fillStyle = col;
-      ctx.fillText(`${b.label.split(" ")[0]} ${b.spy_pct >= 0 ? "+" : ""}${b.spy_pct.toFixed(1)}%`, padL + bi * 120, 11);
+      ctx.fillText(`${b.label.split(" ")[0].slice(0, 8)} ${b.spy_pct >= 0 ? "+" : ""}${b.spy_pct.toFixed(1)}%`, padL + bi * legStep, 11);
     });
   }
 

@@ -64,7 +64,7 @@ class AssetState:
 
 
 class MarketSimulation:
-    """MarketSim v4 — Empirical Multi-Asset Exchange, Auctions, Borrow Squeezes, Options & Replay."""
+    """MarketSim multi-asset FIFO LOB + SFC macroeconomy simulation."""
 
     def __init__(self, seed: int = 42, use_memory_db: bool = True) -> None:
         self.seed = int(seed)
@@ -289,8 +289,13 @@ class MarketSimulation:
         buyer_id = f.taker_id if f.aggressor_side == Side.BUY else f.maker_id
         seller_id = f.maker_id if f.aggressor_side == Side.BUY else f.taker_id
         notional_cents = int(round(f.qty * f.price_ticks * f.tick_cents))
-        fee_cents = int(round(notional_cents * (self.ledger.fee_bps / 10000.0)))
-        self.economy.journal.record_trade_settlement(f.tick, buyer_id, seller_id, notional_cents, fee_cents)
+        taker_fee_cents = int(round(notional_cents * (self.ledger.fee_bps / 10000.0)))
+        maker_rebate_cents = int(round(notional_cents * (0.15 / 10000.0)))
+        self.economy.journal.record_trade_settlement(
+            f.tick, buyer_id, seller_id, notional_cents,
+            taker_fee_cents, maker_rebate_cents,
+            taker_is_buyer=(f.aggressor_side == Side.BUY),
+        )
 
     def enqueue_llm_decision(self, decision: PersonaDecision) -> None:
         p = decision.persona
@@ -432,6 +437,9 @@ class MarketSimulation:
     def ensure_external_bot(self, bot_id: str, cash: float = 100_000.0) -> str:
         aid = f"ext_{bot_id[:20]}"
         if aid not in self.ledger.accounts:
+            ext_count = sum(1 for k in self.ledger.accounts if k.startswith("ext_"))
+            if ext_count >= 50:
+                raise ValueError("External bot account limit reached (50)")
             self.ledger.register(aid, f"Bot:{bot_id[:16]}", "External Bot", cash, {}, self._marks_cents(), max_leverage=3.0, maint_margin_ratio=0.25, can_short=True)
             self._add_event("SYSTEM", "ALL", f"External bot '{aid}' connected (${cash:,.0f}).", "info")
         return aid
@@ -444,11 +452,21 @@ class MarketSimulation:
         if sym not in self.assets:
             return False, f"Unknown symbol {sym}"
         st = self.assets[sym]
+        if st.halted_permanent:
+            return False, f"{sym} is bankrupt/delisted and cannot be traded"
+        if st.halt_remaining > 0:
+            return False, f"{sym} is currently halted"
         act = action.upper()
         if act not in {"BUY", "SELL", "SHORT", "COVER"}:
             return False, "Invalid action"
         if qty <= 0:
             return False, "Qty must be > 0"
+        if limit_price is not None and limit_price <= 0:
+            return False, "Limit price must be > 0"
+        if stop_price is not None and stop_price <= 0:
+            return False, "Stop price must be > 0"
+        if trail_pct is not None and (trail_pct <= 0 or trail_pct > 50):
+            return False, "Trail % must be between 0 and 50"
         acc = self.ledger.accounts[account_id]
         if act == "COVER":
             cur = acc.shares_of(sym)
@@ -459,7 +477,7 @@ class MarketSimulation:
         try:
             otype = OrderType(order_type.upper())
         except ValueError:
-            otype = OrderType.MARKET
+            return False, f"Invalid order type '{order_type}'"
 
         px_ticks = price_to_ticks(limit_price, st.spec.tick_cents) if limit_price else None
         stp_ticks = price_to_ticks(stop_price, st.spec.tick_cents) if stop_price else None
@@ -500,16 +518,32 @@ class MarketSimulation:
     def operator_flatten_all(self) -> tuple[bool, str]:
         acc = self.ledger.accounts["operator"]
         closed = []
+        failed = []
         for sym, qty in list(acc.positions.items()):
             if qty == 0:
                 continue
             ok, msg = self.operator_order(sym, "SELL" if qty > 0 else "COVER", abs(qty), "MARKET")
             if ok:
                 closed.append(f"{sym}:{qty}")
+            else:
+                failed.append(f"{sym}({msg})")
         for op in list(acc.option_positions.values()):
             if op.qty > 0:
-                self.operator_option_order(op.symbol, op.strike, op.kind, "SELL", op.qty, dte=self.selected_dte)
-                closed.append(op.contract)
+                # Parse true contract DTE (e.g. NVDA_7D_140C -> 7).
+                parsed_dte = self.selected_dte
+                for d in (7, 21, 60):
+                    if f"_{d}D_" in op.contract:
+                        parsed_dte = d
+                        break
+                ok, msg = self.operator_option_order(op.symbol, op.strike, op.kind, "SELL", op.qty, dte=parsed_dte)
+                if ok:
+                    closed.append(op.contract)
+                else:
+                    failed.append(f"{op.contract}({msg})")
+        if failed and not closed:
+            return False, f"Flatten failed: {', '.join(failed)}"
+        if failed:
+            return True, f"Flattened: {', '.join(closed)} | Failed: {', '.join(failed)}"
         return True, f"Flattened: {', '.join(closed)}" if closed else "Already flat"
 
     def operator_cancel(self, symbol: str, order_id: int) -> tuple[bool, str]:
@@ -524,11 +558,19 @@ class MarketSimulation:
         st = self.assets.get(sym)
         if not st:
             return False, f"Unknown symbol {sym}"
-        chain = st.term_chains.get(str(dte)) or st.term_chains.get("21") or []
+        if st.halted_permanent:
+            return False, f"{sym} is bankrupt/delisted and options are halted"
+        if dte not in (7, 21, 60):
+            return False, f"Invalid DTE '{dte}' (expected 7, 21, or 60)"
+        if side.upper() not in {"BUY", "SELL"}:
+            return False, f"Invalid option side '{side}' (expected BUY or SELL)"
+        chain = st.term_chains.get(str(dte)) or []
         k_up = kind.upper()
         row = min(chain, key=lambda r: abs(r["strike"] - strike), default=None)
         if not row or k_up not in {"CALL", "PUT"}:
             return False, "Invalid option"
+        if abs(strike - row["strike"]) / max(row["strike"], 1.0) > 0.25:
+            return False, f"Strike ${strike} not listed for {sym} {dte}D"
         opt = row["call"] if k_up == "CALL" else row["put"]
         ok, msg = self.ledger.trade_option("operator", opt["contract"], sym, k_up, opt["strike"], side, int(qty), opt["price"])
         if ok:
@@ -597,7 +639,11 @@ class MarketSimulation:
     def _refresh_options_and_vix(self) -> None:
         ivs, eq_drawdowns = [], []
         self._option_marks.clear()
+        rf = max(0.005, self.economy.cb.policy_rate_pct / 100.0)
         for sym, st in self.assets.items():
+            if st.halted_permanent:
+                st.term_chains, st.net_dealer_gamma, st.gex_profile = {}, 0.0, []
+                continue
             spot = ticks_to_price(st.book.last_trade_ticks, st.spec.tick_cents)
             op = ticks_to_price(st.open_price_ticks, st.spec.tick_cents)
             iv = st.metrics.implied_vol(st.spec.base_vol, st.vol_fear)
@@ -605,20 +651,19 @@ class MarketSimulation:
             if st.spec.asset_class in {"equity", "etf"}:
                 ivs.append(iv * 100.0)
                 eq_drawdowns.append(max(0.0, (op - spot) / max(op, 0.01) * 100.0))
-            term, gamma_notl, gex_prof = build_term_chains(sym, spot, iv, st.sentiment)
+            term, gamma_notl, gex_prof = build_term_chains(sym, spot, iv, st.sentiment, risk_free=rf)
             st.term_chains, st.net_dealer_gamma, st.gex_profile = term, gamma_notl, gex_prof
             for rows in term.values():
                 for row in rows:
                     self._option_marks[row["call"]["contract"]] = row["call"]["price"]
                     self._option_marks[row["put"]["contract"]] = row["put"]["price"]
         if ivs:
-            # Persistent VIX linked to realized equity drawdown + IV + shock fear (never drops to 17 mid-crash!)
+            # Avoid double-counting vol_fear (already inside implied_vol) so VIX doesn't peg at 85.4.
             avg_iv = sum(ivs) / len(ivs)
             avg_dd = sum(eq_drawdowns) / max(1, len(eq_drawdowns))
-            fear_boost = sum(s.vol_fear for s in self.assets.values()) * 1.9
-            target_vix = max(13.0, min(85.5, avg_iv * 0.85 + avg_dd * 2.15 + fear_boost))
-            # Smooth asymmetry: spikes up fast, decays slowly!
-            alpha = 0.45 if target_vix > self.vix else 0.14
+            avg_fear = sum(s.vol_fear for s in self.assets.values()) / max(1, len(self.assets))
+            target_vix = max(12.0, min(85.0, avg_iv * 0.72 + avg_dd * 1.15 + avg_fear * 4.5))
+            alpha = 0.35 if target_vix > self.vix else 0.14
             self.vix = round((1.0 - alpha) * self.vix + alpha * target_vix, 1)
 
     def _dynamic_borrow_rates(self) -> dict[str, float]:
@@ -635,8 +680,10 @@ class MarketSimulation:
         sym = sym.upper()
         if sym not in self.assets:
             raise ValueError(f"Unknown symbol {sym}")
-        bars = parse_ohlcv_csv(csv_text)
         st = self.assets[sym]
+        if st.halted_permanent:
+            raise ValueError(f"{sym} is bankrupt/delisted")
+        bars = parse_ohlcv_csv(csv_text)
         p0 = price_to_ticks(bars[0].close, st.spec.tick_cents)
         st.open_price_ticks = p0
         st.fair_value_ticks = p0
@@ -934,7 +981,7 @@ class MarketSimulation:
         spy_st = self.assets["SPY"]
         oil_chg_pct = ((oil_st.book.last_trade_ticks / max(oil_st.open_price_ticks, 1)) - 1.0) * 100.0
         spy_chg_pct = ((spy_st.book.last_trade_ticks / max(spy_st.open_price_ticks, 1)) - 1.0) * 100.0
-        econ_events, lob_actions = self.economy.step(self.tick, self._marks_dollars(), self.vix, oil_chg_pct, spy_chg_pct)
+        econ_events, lob_actions = self.economy.step(self.tick, self._marks_dollars(), self.vix, oil_chg_pct, spy_chg_pct, rng=self.rng)
         for ee in econ_events:
             self._add_event(ee["kind"], ee["symbol"], ee["message"], ee["severity"])
         for act in lob_actions:
@@ -1001,16 +1048,20 @@ class MarketSimulation:
             s = MarketSimulation(seed=seed, use_memory_db=False)
             s.params["circuit_breaker"] = cb
             s.params["auto_calendar"] = False
+            peak_vix = s.vix
             for t in range(ticks):
                 if t == 20:
                     s.inject_preset(shock_code)
                 s.step()
+                if s.vix > peak_vix:
+                    peak_vix = s.vix
             spy_chg = (s.assets["SPY"].book.last_trade_ticks / s.assets["SPY"].open_price_ticks - 1.0) * 100.0
             nvda_chg = (s.assets["NVDA"].book.last_trade_ticks / s.assets["NVDA"].open_price_ticks - 1.0) * 100.0
             results["cb_on" if cb else "cb_off"] = {
                 "spy_chg_pct": round(spy_chg, 2),
                 "nvda_chg_pct": round(nvda_chg, 2),
-                "max_vix": round(s.vix, 1),
+                "max_vix": round(peak_vix, 1),
+                "end_vix": round(s.vix, 1),
                 "halts": sum(1 for e in s.events if e.kind == "HALT"),
                 "liquidations": sum(a.liquidations_count for a in s.ledger.accounts.values()),
                 "tape_hash": s.tape_hash(),

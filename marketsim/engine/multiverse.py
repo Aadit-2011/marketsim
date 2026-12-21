@@ -166,8 +166,10 @@ class MultiverseManager:
         elif perturbation == "bank_conf":
             b.economy.banks[0].confidence = max(10.0, b.economy.banks[0].confidence - 4.0)
             desc = "First National depositor confidence -4 pts"
-        else:
+        elif perturbation == "one_order":
             b.whale.queue_sweep("NVDA", Side.BUY, 1, slice_size=1)
+        else:
+            raise ValueError(f"Unknown perturbation '{perturbation}'")
 
         curve = []
         diverged_at: Optional[int] = None
@@ -207,7 +209,7 @@ class MultiverseManager:
         return self.last_butterfly
 
     def ablate_event(self, base_sim: Any, node_id: int, ticks: int = 50) -> dict:
-        """True counterfactual ablation: compare twin universes WITH vs WITHOUT one causal event."""
+        """Forward counterfactual stress comparison: twin universes WITH vs WITHOUT re-applying event."""
         node = base_sim.economy.causal.get(node_id)
         if node is None:
             return {"error": f"Causal node #{node_id} not found"}
@@ -215,7 +217,9 @@ class MultiverseManager:
         b = _clone_sim(base_sim)
         a.params["auto_calendar"] = False
         b.params["auto_calendar"] = False
-        # World A replays the shock/policy; World B skips it.
+        spy0_a = a.assets["SPY"].book.last_trade_ticks
+        spy0_b = b.assets["SPY"].book.last_trade_ticks
+        # World A re-applies the recorded shock/policy forward; World B skips it.
         if node.kind == "BANK_RUN":
             a.economy.apply_bank_shock(a.tick, severity=0.40)
         elif node.kind == "RATE_MOVE":
@@ -232,10 +236,11 @@ class MultiverseManager:
             a.step()
             b.step()
 
-        spy_a = (a.assets["SPY"].book.last_trade_ticks / max(a.assets["SPY"].open_price_ticks, 1) - 1.0) * 100.0
-        spy_b = (b.assets["SPY"].book.last_trade_ticks / max(b.assets["SPY"].open_price_ticks, 1) - 1.0) * 100.0
+        spy_a = (a.assets["SPY"].book.last_trade_ticks / max(spy0_a, 1) - 1.0) * 100.0
+        spy_b = (b.assets["SPY"].book.last_trade_ticks / max(spy0_b, 1) - 1.0) * 100.0
         return {
             "node_id": node_id,
+            "method": "forward_twin_reapplication",
             "kind": node.kind,
             "symbol": node.symbol,
             "summary": node.summary,

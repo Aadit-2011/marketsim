@@ -2,14 +2,18 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
+import threading
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Optional
 
 from dotenv import load_dotenv
-from fastapi import FastAPI, Header, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, Header, HTTPException, Request, WebSocket, WebSocketDisconnect
+
+logger = logging.getLogger(__name__)
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -75,7 +79,7 @@ class GovPolicyBody(BaseModel):
     regulation_idx: Optional[float] = Field(default=None, ge=0.0, le=100.0)
     external_demand_idx: Optional[float] = Field(default=None, ge=60.0, le=150.0)
     cb_regime: Optional[str] = None
-    policy_rate_pct: Optional[float] = Field(default=None, ge=0.0, le=15.0)
+    policy_rate_pct: Optional[float] = Field(default=None, ge=0.0, le=14.0)
 
 
 class CheckpointBody(BaseModel):
@@ -178,16 +182,22 @@ class SimController:
         self.clients: dict[WebSocket, tuple[str, int, int]] = {}  # (sym, dte, tf)
         self.ext_clients: set[WebSocket] = set()
         self._loop_task: Optional[asyncio.Task] = None
+        self.sim_lock = threading.RLock()
 
-    def check_ext_auth(self, x_api_key: Optional[str], bot_id: str = "anon") -> None:
+    def check_ext_auth(self, x_api_key: Optional[str], client_key: str = "anon") -> None:
         if self.ext_api_key and x_api_key != self.ext_api_key:
             raise HTTPException(status_code=401, detail="Invalid X-API-Key")
         now = time.monotonic()
-        bucket = [t for t in self._ext_hits.get(bot_id, []) if now - t < 1.0]
+        # Prune stale buckets periodically to keep memory bounded.
+        if len(self._ext_hits) > 200:
+            stale = [k for k, ts in self._ext_hits.items() if not ts or now - ts[-1] > 10.0]
+            for k in stale:
+                self._ext_hits.pop(k, None)
+        bucket = [t for t in self._ext_hits.get(client_key, []) if now - t < 1.0]
         if len(bucket) >= 15:
             raise HTTPException(status_code=429, detail="Rate limit exceeded (15 req/s)")
         bucket.append(now)
-        self._ext_hits[bot_id] = bucket
+        self._ext_hits[client_key] = bucket
 
     def llm_status(self) -> dict:
         st = self.llm_client.status_dict()
@@ -229,7 +239,8 @@ class SimController:
         while True:
             try:
                 if self.running:
-                    self.sim.step()
+                    with self.sim_lock:
+                        self.sim.step()
                     if self.sim.events:
                         top_ev = self.sim.events[0]
                         if top_ev.event_id > self._last_seen_event_id:
@@ -240,7 +251,8 @@ class SimController:
                 await asyncio.sleep(max(0.14, 0.72 / max(1, self.speed)))
             except asyncio.CancelledError:
                 raise
-            except Exception:
+            except Exception as exc:
+                logger.warning("Sim loop error: %s", exc)
                 await asyncio.sleep(0.35)
 
     def start(self) -> None:
@@ -371,6 +383,8 @@ def create_app() -> FastAPI:
 
     @app.post("/api/disrupt")
     async def disrupt_world(body: DisruptBody):
+        if body.mode not in {"news", "rumor"}:
+            raise HTTPException(status_code=400, detail="mode must be 'news' or 'rumor'")
         llm_parsed = None
         if body.mode == "news" and controller.scheduler.llm_enabled and controller.llm_client.configured:
             llm_parsed = await controller.scheduler.interpret_disruption(body.headline)
@@ -382,9 +396,14 @@ def create_app() -> FastAPI:
                 controller.sim.economy.cb.policy_rate_pct = max(0.0, min(14.0, controller.sim.economy.cb.policy_rate_pct + float(llm_parsed["rate_delta_pct"])))
             if llm_parsed.get("bank_shock_severity"):
                 controller.sim.economy.apply_bank_shock(controller.sim.tick, severity=max(0.1, min(0.7, float(llm_parsed["bank_shock_severity"]))))
-        controller.sim.economy.causal.record(controller.sim.tick, "RUMOR" if body.mode == "rumor" else "SHOCK", ev["primary_symbol"], ev["headline"], "warn" if body.mode == "rumor" else "danger", state_delta=ev.get("impacts", {}))
-        controller.sim.economy.queue_article(controller.sim.tick, "insider_daily" if body.mode == "rumor" else "global_wire", ev["title"], ev["headline"], ev["primary_symbol"], ev["credibility"], ev["category"])
-        controller.scheduler.trigger_event_wave(ev["category"], ev["primary_symbol"], is_rumor=(body.mode == "rumor"))
+        psym = ev["primary_symbol"]
+        imps = ev.get("impacts", {})
+        prim_imp = imps.get(psym, sum(imps.values()))
+        stance = "BULL" if prim_imp > 0.5 else ("BEAR" if prim_imp < -0.5 else "NEWS")
+        px_now = controller.sim._marks_dollars().get(psym if psym in ASSET_MAP else "SPY", 0.0)
+        controller.sim.economy.causal.record(controller.sim.tick, "RUMOR" if body.mode == "rumor" else "SHOCK", psym, ev["headline"], "warn" if body.mode == "rumor" else "danger", state_delta=imps)
+        controller.sim.economy.queue_article(controller.sim.tick, "insider_daily" if body.mode == "rumor" else "global_wire", ev["title"], ev["headline"], psym if psym in ASSET_MAP else "SPY", ev["credibility"], ev["category"], stance=stance, price_at_pub=px_now)
+        controller.scheduler.trigger_event_wave(ev["category"], psym, is_rumor=(body.mode == "rumor"))
         await controller.broadcast(full=True)
         return ev
 
@@ -403,7 +422,9 @@ def create_app() -> FastAPI:
             v = getattr(body, k)
             if v is not None:
                 setattr(gov, k, float(v))
-        if body.cb_regime in {"TAYLOR_RULE", "INFLATION_HAWK", "EMPLOYMENT_DOVE", "FIXED"}:
+        if body.cb_regime is not None:
+            if body.cb_regime not in {"TAYLOR_RULE", "INFLATION_HAWK", "EMPLOYMENT_DOVE", "FIXED"}:
+                raise HTTPException(status_code=400, detail=f"Invalid cb_regime '{body.cb_regime}'")
             cb.regime = body.cb_regime
         if body.policy_rate_pct is not None:
             cb.policy_rate_pct = float(body.policy_rate_pct)
@@ -414,21 +435,28 @@ def create_app() -> FastAPI:
 
     @app.post("/api/economy/bank_shock")
     async def trigger_bank_shock(severity: float = 0.42):
-        fails = controller.sim.economy.apply_bank_shock(controller.sim.tick, severity=max(0.1, min(0.8, severity)))
-        controller.sim.inject_preset("bank_crisis", target_symbol="JPM")
+        if severity <= 0 or severity > 1.0:
+            raise HTTPException(status_code=400, detail="severity must be between 0 and 1")
+        with controller.sim_lock:
+            fails = controller.sim.economy.apply_bank_shock(controller.sim.tick, severity=max(0.1, min(0.85, severity)))
+            controller.sim.inject_preset("bank_crisis", target_symbol="JPM")
         await controller.broadcast(full=True)
         return {"failures": fails, "banks": [b.to_dict() for b in controller.sim.economy.banks]}
 
     @app.post("/api/economy/bailout")
     async def trigger_bailout(amount_m: float = 55000.0):
-        node = controller.sim.economy.central_bank_bailout(controller.sim.tick, amount_m=amount_m)
-        controller.sim.inject_preset("fed_cut_qe", target_symbol="ALL")
+        if amount_m < 1000.0 or amount_m > 500_000.0:
+            raise HTTPException(status_code=400, detail="amount_m must be between 1000 ($1B) and 500000 ($500B)")
+        with controller.sim_lock:
+            node = controller.sim.economy.central_bank_bailout(controller.sim.tick, amount_m=amount_m)
+            controller.sim.inject_preset("fed_cut_qe", target_symbol="ALL")
         await controller.broadcast(full=True)
         return {"node": node, "banks": [b.to_dict() for b in controller.sim.economy.banks]}
 
     @app.post("/api/multiverse/checkpoint")
     async def save_checkpoint(body: CheckpointBody):
-        cp = controller.sim.multiverse.save_checkpoint(controller.sim, label=body.label)
+        with controller.sim_lock:
+            cp = controller.sim.multiverse.save_checkpoint(controller.sim, label=body.label)
         await controller.broadcast(full=True)
         return cp
 
@@ -438,16 +466,20 @@ def create_app() -> FastAPI:
         if not cp:
             raise HTTPException(status_code=404, detail="Checkpoint not found")
         from ..engine.multiverse import _clone_sim
-        restored = _clone_sim(cp.snapshot)
-        restored.memory_db = controller.sim.memory_db
-        restored.multiverse = controller.sim.multiverse
-        controller.sim = restored
+        with controller.sim_lock:
+            restored = _clone_sim(cp.snapshot)
+            restored.memory_db = controller.sim.memory_db
+            restored.multiverse = controller.sim.multiverse
+            controller.sim = restored
         await controller.broadcast(full=True)
         return {"restored": checkpoint_id, "tick": controller.sim.tick}
 
     @app.post("/api/multiverse/timelines")
     async def run_timelines(body: TimelinesBody):
-        res = await asyncio.to_thread(controller.sim.multiverse.run_four_way, controller.sim, body.ticks, body.checkpoint_id, body.branches)
+        from ..engine.multiverse import _clone_sim
+        with controller.sim_lock:
+            snap = _clone_sim(controller.sim)
+        res = await asyncio.to_thread(controller.sim.multiverse.run_four_way, snap, body.ticks, None, body.branches)
         await controller.broadcast(full=True)
         return res
 
@@ -455,12 +487,19 @@ def create_app() -> FastAPI:
     async def run_montecarlo(body: MonteCarloBody):
         if body.shock and body.shock not in DISRUPTION_PRESETS:
             raise HTTPException(status_code=404, detail="Unknown shock preset")
-        res = await asyncio.to_thread(controller.sim.multiverse.run_montecarlo, controller.sim, body.n_runs, body.ticks, body.shock)
+        with controller.sim_lock:
+            base = controller.sim
+        res = await asyncio.to_thread(base.multiverse.run_montecarlo, base, body.n_runs, body.ticks, body.shock)
         return res
 
     @app.post("/api/multiverse/butterfly")
     async def run_butterfly(body: ButterflyBody):
-        res = await asyncio.to_thread(controller.sim.multiverse.run_butterfly, controller.sim, body.ticks, body.perturbation)
+        if body.perturbation not in {"one_order", "rate_nudge", "tax_nudge", "bank_conf"}:
+            raise HTTPException(status_code=400, detail=f"Invalid perturbation '{body.perturbation}'")
+        from ..engine.multiverse import _clone_sim
+        with controller.sim_lock:
+            snap = _clone_sim(controller.sim)
+        res = await asyncio.to_thread(controller.sim.multiverse.run_butterfly, snap, body.ticks, body.perturbation)
         await controller.broadcast(full=True)
         return res
 
@@ -470,8 +509,13 @@ def create_app() -> FastAPI:
 
     @app.post("/api/causal/ablate/{node_id}")
     async def causal_ablate(node_id: int, body: Optional[AblateBody] = None):
+        from ..engine.multiverse import _clone_sim
         ticks = body.ticks if body else 50
-        res = await asyncio.to_thread(controller.sim.multiverse.ablate_event, controller.sim, node_id, ticks)
+        with controller.sim_lock:
+            if controller.sim.economy.causal.get(node_id) is None:
+                raise HTTPException(status_code=404, detail=f"Causal node #{node_id} not found")
+            snap = _clone_sim(controller.sim)
+        res = await asyncio.to_thread(controller.sim.multiverse.ablate_event, snap, node_id, ticks)
         if "error" in res:
             raise HTTPException(status_code=404, detail=res["error"])
         return res
@@ -565,28 +609,38 @@ def create_app() -> FastAPI:
 
     # --- Hardened External Bot API ---
     @app.get("/api/ext/tickers")
-    async def ext_tickers(x_api_key: Optional[str] = Header(default=None)):
-        controller.check_ext_auth(x_api_key, "tickers")
+    async def ext_tickers(request: Request, x_api_key: Optional[str] = Header(default=None)):
+        ip = request.client.host if request.client else "anon"
+        controller.check_ext_auth(x_api_key, ip)
         return {"tick": controller.sim.tick, "vix": controller.sim.vix, "tickers": controller.sim.ticker_summaries()}
 
     @app.get("/api/ext/book/{symbol}")
-    async def ext_book(symbol: str, depth: int = 12, x_api_key: Optional[str] = Header(default=None)):
-        controller.check_ext_auth(x_api_key, f"book_{symbol}")
+    async def ext_book(symbol: str, request: Request, depth: int = 12, x_api_key: Optional[str] = Header(default=None)):
+        ip = request.client.host if request.client else "anon"
+        controller.check_ext_auth(x_api_key, ip)
         sym = symbol.upper()
         if sym not in ASSET_MAP:
             raise HTTPException(status_code=404, detail="Unknown symbol")
         return controller.sim.assets[sym].book.snapshot(depth=min(25, max(1, depth))).to_dict()
 
     @app.get("/api/ext/account/{bot_id}")
-    async def ext_account(bot_id: str, x_api_key: Optional[str] = Header(default=None)):
-        controller.check_ext_auth(x_api_key, bot_id)
-        aid = controller.sim.ensure_external_bot(bot_id)
+    async def ext_account(bot_id: str, request: Request, x_api_key: Optional[str] = Header(default=None)):
+        ip = request.client.host if request.client else "anon"
+        controller.check_ext_auth(x_api_key, ip)
+        try:
+            aid = controller.sim.ensure_external_bot(bot_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=429, detail=str(exc))
         return controller.sim.ledger.accounts[aid].to_summary(controller.sim._marks_cents(), controller.sim._option_marks)
 
     @app.post("/api/ext/order")
-    async def ext_order(body: ExtBotOrderBody, x_api_key: Optional[str] = Header(default=None)):
-        controller.check_ext_auth(x_api_key, body.bot_id)
-        aid = controller.sim.ensure_external_bot(body.bot_id)
+    async def ext_order(body: ExtBotOrderBody, request: Request, x_api_key: Optional[str] = Header(default=None)):
+        ip = request.client.host if request.client else "anon"
+        controller.check_ext_auth(x_api_key, ip)
+        try:
+            aid = controller.sim.ensure_external_bot(body.bot_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=429, detail=str(exc))
         ok, msg = controller.sim._place_user_order(aid, body.symbol, body.action, body.qty, body.order_type, body.limit_price, body.stop_price, body.trail_pct)
         await controller.broadcast(full=False)
         if not ok:
@@ -595,6 +649,11 @@ def create_app() -> FastAPI:
 
     @app.websocket("/ws/ext")
     async def ws_ext(ws: WebSocket):
+        if controller.ext_api_key:
+            key = ws.headers.get("x-api-key") or ws.query_params.get("api_key") or ""
+            if key != controller.ext_api_key:
+                await ws.close(code=1008)
+                return
         await ws.accept()
         controller.ext_clients.add(ws)
         try:
@@ -607,7 +666,7 @@ def create_app() -> FastAPI:
     async def export_replay():
         return JSONResponse(
             content=controller.sim.export_replay(),
-            headers={"Content-Disposition": f'attachment; filename="marketsim_v4_seed{controller.sim.seed}_t{controller.sim.tick}.json"'},
+            headers={"Content-Disposition": f'attachment; filename="marketsim_v{__version__}_seed{controller.sim.seed}_t{controller.sim.tick}.json"'},
         )
 
     @app.get("/api/replay/csv/{symbol}")
@@ -638,8 +697,8 @@ def create_app() -> FastAPI:
                         controller.sim.selected_tf = tf
                     controller.clients[ws] = (controller.sim.selected_symbol, controller.sim.selected_dte, controller.sim.selected_tf)
                     await ws.send_text(json.dumps(controller.full_payload(controller.sim.selected_symbol, controller.sim.selected_dte, controller.sim.selected_tf)))
-                except Exception:
-                    pass
+                except Exception as exc:
+                    logger.debug("WS message ignored: %s", exc)
         except WebSocketDisconnect:
             controller.clients.pop(ws, None)
         except Exception:
