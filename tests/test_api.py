@@ -1,5 +1,6 @@
 from fastapi.testclient import TestClient
 
+from marketsim import __version__
 from marketsim.server.app import create_app
 
 
@@ -9,7 +10,9 @@ def test_v4_rest_api_endpoints_and_external_bot():
         assert client.get("/").status_code == 200
         assert client.get("/static/charts.js").status_code == 200
         st = client.get("/api/state").json()
-        assert st["version"] == "0.5.0"
+        assert st["version"] == __version__
+        assert st["sfc_balanced"] is True
+        assert st["sfc_sum_cents"] == 0
         assert len(st["tickers"]) == 10
         assert len(st["presets"]) == 12
         assert len(st["scenarios"]) == 15
@@ -56,3 +59,12 @@ def test_v4_rest_api_endpoints_and_external_bot():
         bf = client.post("/api/multiverse/butterfly", json={"ticks": 20, "perturbation": "rate_nudge"})
         assert bf.status_code == 200 and len(bf.json()["curve"]) >= 5
         assert client.get("/api/agent/llm_viktor/inspect").status_code == 200
+
+        # v6 endpoints: counterfactual ablation & Monte Carlo fan
+        mc = client.post("/api/multiverse/montecarlo", json={"n_runs": 4, "ticks": 16, "shock": "war_hormuz"})
+        assert mc.status_code == 200 and mc.json()["n_runs"] == 4
+        assert "p50" in mc.json()["spy_pct"]
+        nodes = client.get("/api/state").json()["economy"]["causal_recent"]
+        if nodes:
+            abl = client.post(f"/api/causal/ablate/{nodes[0]['node_id']}", json={"ticks": 16})
+            assert abl.status_code == 200 and "delta" in abl.json()

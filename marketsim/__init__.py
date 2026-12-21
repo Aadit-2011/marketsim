@@ -1,3 +1,3 @@
 """MarketSim — Hybrid Limit-Order-Book + Spaced LLM Persona Market Digital Twin."""
 
-__version__ = "0.5.0"
+__version__ = "0.6.0"

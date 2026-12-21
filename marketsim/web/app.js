@@ -4,7 +4,7 @@
   const SYMS = ["SPY", "NVDA", "AAPL", "TSLA", "JPM", "LMT", "GOLD", "OIL", "TLT", "BTC"];
   let state = null, ws = null, currentView = "overview", presetsRendered = false, scensRendered = false;
   let depthMode = false, hoverIdx = null, hoverY = null, zoomCount = 0;
-  let wireFilter = "ALL", wireQuery = "", prevPrices = {}, pendingPreview = null;
+  let wireFilter = "ALL", wireQuery = "", prevPrices = {}, pendingPreview = null, selectedCausalId = null;
 
   const esc = (s) => String(s ?? "").replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
   const fmtPnl = (n) => `${n > 0 ? "+" : n < 0 ? "-" : ""}$${Math.abs(n || 0).toLocaleString("en-US", { maximumFractionDigits: 0 })}`;
@@ -88,6 +88,12 @@
     $("m-liqs").textContent = s.total_liquidations || 0;
     $("m-fees").textContent = `$${(s.exchange_fees || 0).toFixed(0)}`;
     $("tape-hash").textContent = `#${s.tape_hash || "0000"}`;
+    const sfcEl = $("m-sfc");
+    if (sfcEl) {
+      const bal = s.sfc_balanced !== false;
+      sfcEl.textContent = bal ? "0.0¢" : `${s.sfc_sum_cents}¢`;
+      sfcEl.className = bal ? "pos" : "neg";
+    }
     const ec = s.economy;
     if (ec) {
       $("m-rate").textContent = `${ec.central_bank.policy_rate_pct.toFixed(2)}%`;
@@ -280,6 +286,7 @@
         </div>
         <div class="row-between mono tiny muted"><span>CEO Confidence</span><b>${c.ceo_confidence.toFixed(0)}/100</b></div>
         <div class="meter-bar"><div class="meter-fill ${c.ceo_confidence>65?"good":c.ceo_confidence>40?"warn":"bad"}" style="width:${c.ceo_confidence}%"></div></div>
+        <div class="row-between mono tiny muted mt-8"><span>Rev Trend (${(c.revenue_history||[]).length}Q) · Lender ${esc(c.lender_bank_id||"bank_1")}</span>${C.sparkSvg(c.revenue_history, (c.revenue_history||[]).slice(-1)[0] >= ((c.revenue_history||[])[0]||0))}</div>
       </div>`;
     }).join("");
   }
@@ -294,6 +301,9 @@
       <div class="meter-bar"><div class="meter-fill ${h.confidence>60?"good":h.confidence>40?"warn":"bad"}" style="width:${h.confidence}%"></div></div>
     </div>`).join("");
     C.drawMacroChart && C.drawMacroChart($("macro-canvas-2"), ec.history);
+    const acc = ec.accounting || {};
+    if ($("sfc-meta")) $("sfc-meta").textContent = `${acc.balanced !== false ? "Balanced 0.0¢" : `ERR ${acc.global_sum_cents}¢`} · ${acc.total_entries || 0} journal entries`;
+    C.drawSankey && C.drawSankey($("sankey-canvas"), acc.flows || []);
   }
 
   function renderBanks(s) {
@@ -317,6 +327,7 @@
     }).join("");
     $("cb-last-dec").textContent = ec.central_bank.last_decision;
     $("cb-regime").value = ec.central_bank.regime;
+    C.drawNetworkGraph && C.drawNetworkGraph($("network-canvas"), ec.banks, ec.companies, ec.cohorts, ec.network_edges);
   }
 
   function renderAgents(s) {
@@ -392,10 +403,13 @@
     const list = s.economy?.causal_recent || [];
     $("causal-list").innerHTML = list.map((n) => `<div class="causal-item" data-nid="${n.node_id}"><div class="row-between"><b class="${n.severity==="danger"?"neg":n.severity==="warn"?"warn":"pos"}">${esc(n.kind)} · ${esc(n.symbol)}</b><span class="muted">t${n.tick} · #${n.node_id}</span></div><div class="muted">${esc(n.summary)}</div></div>`).join("") || `<div class="muted tiny">No causal events recorded yet. Trigger a shock, rate move, or bank run.</div>`;
     $("causal-list").querySelectorAll(".causal-item").forEach((el) => el.addEventListener("click", async () => {
-      const res = await reqJson(`/api/causal/trace/${el.dataset.nid}`, null, "GET");
+      selectedCausalId = Number(el.dataset.nid);
+      $("btn-ablate").disabled = false;
+      $("ablate-box").classList.add("hidden");
+      const res = await reqJson(`/api/causal/trace/${selectedCausalId}`, null, "GET");
       if (!res.ok) return;
       const chain = res.data.chain || [];
-      $("causal-meta").textContent = `${chain.length} node(s) traced`;
+      $("causal-meta").textContent = `${chain.length} node(s) traced (#${selectedCausalId})`;
       $("causal-chain").innerHTML = chain.map((c, i) => `${i>0?`<div class="chain-arrow">↓</div>`:""}<div class="chain-node ${esc(c.severity)}"><div class="row-between mono tiny"><b>#${c.node_id} ${esc(c.kind)} (${esc(c.symbol)})</b><span class="muted">t${c.tick}</span></div><div>${esc(c.summary)}</div></div>`).join("");
     }));
   }
@@ -481,6 +495,27 @@
   $("btn-run-butterfly").addEventListener("click", async () => {
     $("bf-meta").textContent = "Running controlled-RNG twin universes...";
     await reqJson("/api/multiverse/butterfly", { ticks: 60, perturbation: $("bf-pert").value });
+  });
+  $("btn-run-mc").addEventListener("click", async () => {
+    $("mc-meta").textContent = "Running Monte Carlo fan...";
+    const res = await reqJson("/api/multiverse/montecarlo", {
+      n_runs: Number($("mc-runs").value || 12),
+      ticks: Number($("mc-ticks").value || 40),
+      shock: $("mc-shock").value,
+    });
+    if (!res.ok) { $("mc-meta").textContent = `Error: ${res.data?.detail || "failed"}`; return; }
+    const d = res.data;
+    $("mc-meta").textContent = `${d.n_runs} runs · ${d.ticks}t · shock ${d.shock} · Recession share ${d.recession_share_pct}%`;
+    const rows = [["SPY %", d.spy_pct], ["GDP Growth %", d.gdp_growth], ["Unemployment %", d.unemployment], ["VIX", d.vix]];
+    $("tbl-mc").innerHTML = rows.map(([lbl, m]) => `<tr><td><b>${lbl}</b></td><td class="num">${m.p10}</td><td class="num"><b>${m.p50}</b></td><td class="num">${m.p90}</td><td class="num muted">${m.mean}</td></tr>`).join("");
+  });
+  $("btn-ablate").addEventListener("click", async () => {
+    if (!selectedCausalId) return;
+    const box = $("ablate-box"); box.classList.remove("hidden"); box.textContent = `Running counterfactual ablation on #${selectedCausalId}...`;
+    const res = await reqJson(`/api/causal/ablate/${selectedCausalId}`, { ticks: 40 });
+    if (!res.ok) { box.textContent = `Error: ${res.data?.detail || "failed"}`; return; }
+    const d = res.data;
+    box.textContent = `COUNTERFACTUAL #${d.node_id} (${d.kind} ${d.symbol}, ${d.ticks}t)\nWITH event:    SPY ${d.with_event.spy_pct}% | GDP ${d.with_event.gdp}% | Unemp ${d.with_event.unemp}% | VIX ${d.with_event.vix} | Fails ${d.with_event.bank_fails}\nWITHOUT event: SPY ${d.without_event.spy_pct}% | GDP ${d.without_event.gdp}% | Unemp ${d.without_event.unemp}% | VIX ${d.without_event.vix} | Fails ${d.without_event.bank_fails}\nDELTA:         SPY ${d.delta.spy_pp >= 0 ? "+" : ""}${d.delta.spy_pp}pp | GDP ${d.delta.gdp_pp >= 0 ? "+" : ""}${d.delta.gdp_pp}pp | Unemp ${d.delta.unemp_pp >= 0 ? "+" : ""}${d.delta.unemp_pp}pp | VIX ${d.delta.vix_diff >= 0 ? "+" : ""}${d.delta.vix_diff}`;
   });
 
   // Lab & Replay
@@ -605,7 +640,7 @@
     $("llm-save-env").checked = !l.configured;
     $("llm-key").value = "";
     $("model-list").innerHTML = (l.discovered_models || []).map((m) => `<option value="${esc(m)}"></option>`).join("");
-    $("llm-stats").textContent = `Configured: ${l.configured ? "YES" : "NO"} | Eco: ${l.event_only !== false ? "ON" : "OFF"}\nBudget: ${l.budget_calls_used||0}/${l.max_calls_session??80} calls · ${(l.budget_tokens_used||0).toLocaleString()}/${(l.max_tokens_session??80000).toLocaleString()} tok\nOK: ${l.calls_ok||0} | Err: ${l.calls_err||0}${l.last_error ? ` | Last: ${l.last_error}` : ""}`;
+    $("llm-stats").textContent = `Configured: ${l.configured ? "YES" : "NO"} | Eco: ${l.event_only !== false ? "ON" : "OFF"}\nBudget: ${l.budget_calls_used||0}/${l.max_calls_session??80} calls · ${(l.budget_tokens_used||0).toLocaleString()}/${(l.max_tokens_session??80000).toLocaleString()} tok\nOK: ${l.calls_ok||0} | Err: ${l.calls_err||0}${l.last_error ? ` | Last: ${l.last_error}` : ""}${l.last_raw_preview ? `\nPreview: ${l.last_raw_preview}` : ""}`;
     dlg.showModal();
   });
   $("btn-reset-budget").addEventListener("click", async () => {

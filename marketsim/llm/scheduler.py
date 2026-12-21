@@ -12,7 +12,7 @@ from ..engine.ledger import Account
 from ..engine.memory_db import PersonaMemoryDB
 from ..engine.models import ForumPost, OrderRequest, OrderType, Side
 from .client import OpenAICompatClient
-from .personas import PersonaSpec
+from .personas import PersonaSpec, persona_traits
 
 
 _JSON_CONTRACT = (
@@ -130,7 +130,7 @@ class SpacedLLMScheduler:
     async def interpret_disruption(self, headline: str) -> Optional[dict]:
         if not (self.llm_enabled and self.client.configured) or self.client.budget_exhausted_reason():
             return None
-        parsed, _ = await self.client.complete_json(_DISRUPT_PROMPT, f"Breaking headline: {headline}", tier="workhorse", max_tokens=180)
+        parsed, _ = await self.client.complete_json(_DISRUPT_PROMPT, f"Breaking headline: {headline}", tier="workhorse", max_tokens=450)
         return parsed
 
     def start(self) -> None:
@@ -217,13 +217,15 @@ class SpacedLLMScheduler:
         pnl = (acc.equity_cents(marks) - acc.initial_equity_cents) / 100.0
         pos_txt = ", ".join(f"{k}:{v}" for k, v in acc.positions.items() if v != 0) or "flat"
 
+        tr = persona_traits(p)
         user_prompt = (
             f"Phase:{phase} VIX={vix:.1f} Focus:{sym} Hit:{hit_rate*100:.0f}% PnL:${pnl:+,.0f} Cash:${acc.cash_cents/100:,.0f} Pos:{pos_txt}\n"
+            f"Traits: risk={tr['risk_tolerance']} greed={tr['greed']} fear={tr['fear']} herd={tr['herd_mentality']} bankTrust={tr['trust_in_banks']} newsTrust={tr['trust_in_news']}\n"
             + (f"Rival:{rival}\n" if rival else "")
             + "Tape:\n" + "\n".join(tape_lines)
             + f"\nEarn:{earn_txt}\nNews:{hl_txt}\nFeed:\n{forum_txt}\nMem:" + (" | ".join(m[:90] for m in mems) or "fresh")
         )
-        data, model_used = await self.client.complete_json(p.system_prompt + _JSON_CONTRACT, user_prompt, tier=p.tier, max_tokens=200)
+        data, model_used = await self.client.complete_json(p.system_prompt + _JSON_CONTRACT, user_prompt, tier=p.tier, max_tokens=700)
         if not data:
             dec = self._heuristic(p, forced_sym, tickers, acc, headlines, posts, vix, earnings_notes)
             self._on_decision(dec)
@@ -323,7 +325,9 @@ class SpacedLLMScheduler:
         orders: list[OrderRequest] = []
         opt_trade: Optional[tuple[str, str, int]] = None
         action, stance, conf = "HOLD", "NEUTRAL", 58
-        qty = max(1, int(round(spec.lot_size * (2.6 if p.tier == "frontier" else 1.5 if p.tier == "workhorse" else 1.0))))
+        tr = persona_traits(p)
+        risk_mult = 0.6 + (tr["risk_tolerance"] / 100.0) * 0.9
+        qty = max(1, int(round(spec.lot_size * (2.4 if p.tier == "frontier" else 1.4 if p.tier == "workhorse" else 1.0) * risk_mult)))
         post, thought = "", ""
         hl = (headlines[-1] if headlines else "").lower()
         is_rumor = bool(posts and posts[0].source == "rumor" and posts[0].symbol == sym)

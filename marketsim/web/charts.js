@@ -441,5 +441,104 @@ window.MSCharts = (() => {
     });
   }
 
-  return { fmtPx, sparkSvg, setColorblind, drawCandles, drawDepth, drawSmileGex, drawEquityCurves, drawHistogram, renderCorrTable, drawMacroChart, drawTimelines, drawButterfly };
+  function drawNetworkGraph(canvas, banks, companies, cohorts, edges) {
+    if (!canvas) return;
+    const p = prep(canvas); if (!p) return;
+    const { ctx, W: w, H: h } = p;
+    const pos = {};
+    const placeRow = (items, y, padX = 54) => {
+      items.forEach((it, i) => {
+        const x = items.length === 1 ? w / 2 : padX + (i / (items.length - 1)) * (w - padX * 2);
+        pos[it.id] = { id: it.id, x, y, label: it.label, color: it.color, bad: it.bad };
+      });
+    };
+    placeRow([{ id: "cb", label: "Central Bank", color: "#a78bfa" }, { id: "gov", label: "Treasury", color: "#38bdf8" }], 34, w * 0.28);
+    placeRow((banks || []).map((b) => ({ id: b.bank_id, label: b.name.split(" ")[0], color: b.failed ? "#ef4444" : (b.confidence < 50 ? "#f59e0b" : "#22c55e"), bad: b.failed })), h * 0.44, w * 0.16);
+    const bot = [
+      ...(companies || []).map((c) => ({ id: c.symbol, label: c.symbol, color: c.bankrupt ? "#ef4444" : "#94a3b8", bad: c.bankrupt })),
+      ...(cohorts || []).map((c) => ({ id: `hh_${c.cohort_id}`, label: `HH:${c.cohort_id[0].toUpperCase()}`, color: "#64748b" })),
+    ];
+    placeRow(bot, h - 34, 42);
+    ctx.lineCap = "round";
+    for (const e of edges || []) {
+      const a = pos[e.source], b = pos[e.target];
+      if (!a || !b) continue;
+      ctx.strokeStyle = e.stress ? "rgba(239,68,68,0.78)" : (e.kind === "loan" ? "rgba(245,158,11,0.45)" : e.kind === "bonds" ? "rgba(56,189,248,0.4)" : "rgba(148,163,184,0.32)");
+      ctx.lineWidth = Math.max(1, Math.min(4.5, (e.weight_b || 1) / 38));
+      ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+    }
+    ctx.font = "bold 9px ui-monospace, Consolas, monospace";
+    ctx.textAlign = "center";
+    for (const n of Object.values(pos)) {
+      ctx.fillStyle = "#0b1220";
+      ctx.strokeStyle = n.color;
+      ctx.lineWidth = n.bad ? 2.5 : 1.6;
+      ctx.beginPath(); ctx.arc(n.x, n.y, n.id.startsWith("bank_") || n.id === "cb" || n.id === "gov" ? 13 : 9, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = n.bad ? "#fca5a5" : "#e2e8f0";
+      ctx.fillText(n.label, n.x, n.y + (n.y < h / 2 ? -18 : 22));
+    }
+    ctx.textAlign = "left";
+  }
+
+  function drawSankey(canvas, flows) {
+    if (!canvas) return;
+    const p = prep(canvas); if (!p) return;
+    const { ctx, W: w, H: h } = p;
+    const list = (flows || []).slice(0, 14);
+    if (!list.length) {
+      ctx.fillStyle = "#64748b"; ctx.font = "11px ui-monospace, Consolas, monospace";
+      ctx.fillText("Waiting for closed-loop sector journal flows...", 16, h / 2);
+      return;
+    }
+    const sources = [...new Set(list.map((f) => f.source))];
+    const targets = [...new Set(list.map((f) => f.target))];
+    const srcTotals = Object.fromEntries(sources.map((s) => [s, list.filter((f) => f.source === s).reduce((a, b) => a + b.amount_m, 0)]));
+    const dstTotals = Object.fromEntries(targets.map((t) => [t, list.filter((f) => f.target === t).reduce((a, b) => a + b.amount_m, 0)]));
+    const palette = { Households: "#22c55e", Firms: "#38bdf8", Banks: "#f59e0b", "Central Bank": "#a78bfa", Treasury: "#f472b6", Traders: "#94a3b8", Exchange: "#64748b" };
+    const padX = 110, padY = 18, usableH = h - padY * 2;
+    const layoutCol = (names, totals) => {
+      const tot = Math.max(1, names.reduce((a, n) => a + totals[n], 0));
+      let y = padY;
+      const out = {};
+      names.forEach((n) => {
+        const bh = Math.max(14, (totals[n] / tot) * usableH - 6);
+        out[n] = { y, h: bh, cur: y, total: totals[n] };
+        y += bh + 6;
+      });
+      return out;
+    };
+    const L = layoutCol(sources, srcTotals);
+    const R = layoutCol(targets, dstTotals);
+    for (const f of list) {
+      const s = L[f.source], t = R[f.target];
+      if (!s || !t) continue;
+      const sh = Math.max(2, (f.amount_m / Math.max(1, s.total)) * s.h);
+      const th = Math.max(2, (f.amount_m / Math.max(1, t.total)) * t.h);
+      const y0 = s.cur + sh / 2, y1 = t.cur + th / 2;
+      s.cur += sh; t.cur += th;
+      const col = palette[f.source] || "#64748b";
+      ctx.strokeStyle = col + "66";
+      ctx.lineWidth = Math.max(2, (sh + th) / 2);
+      ctx.beginPath();
+      ctx.moveTo(padX + 10, y0);
+      ctx.bezierCurveTo(w * 0.45, y0, w * 0.55, y1, w - padX - 10, y1);
+      ctx.stroke();
+    }
+    ctx.font = "bold 9.5px ui-monospace, Consolas, monospace";
+    for (const n of sources) {
+      const b = L[n];
+      ctx.fillStyle = palette[n] || "#64748b"; ctx.fillRect(padX, b.y, 10, b.h);
+      ctx.fillStyle = "#e2e8f0"; ctx.textAlign = "right";
+      ctx.fillText(`${n} $${b.total.toFixed(0)}M`, padX - 8, b.y + b.h / 2 + 3);
+    }
+    for (const n of targets) {
+      const b = R[n];
+      ctx.fillStyle = palette[n] || "#64748b"; ctx.fillRect(w - padX - 10, b.y, 10, b.h);
+      ctx.fillStyle = "#e2e8f0"; ctx.textAlign = "left";
+      ctx.fillText(`${n} $${b.total.toFixed(0)}M`, w - padX + 8, b.y + b.h / 2 + 3);
+    }
+    ctx.textAlign = "left";
+  }
+
+  return { fmtPx, sparkSvg, setColorblind, drawCandles, drawDepth, drawSmileGex, drawEquityCurves, drawHistogram, renderCorrTable, drawMacroChart, drawTimelines, drawButterfly, drawNetworkGraph, drawSankey };
 })();

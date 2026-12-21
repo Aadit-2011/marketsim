@@ -27,6 +27,7 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from marketsim import __version__
 from marketsim.agents.market_maker import MarketMakerAgent
 from marketsim.agents.rule_agents import FundamentalValueAgent, ShortSellerAgent
 from marketsim.engine.analytics import stylized_facts
@@ -369,6 +370,20 @@ def run_invariants_audit(seed: int = 42, det_ticks: int = 40) -> dict[str, Any]:
         hashes.append(s_det.tape_hash())
     determinism_pass = hashes[0] == hashes[1]
 
+    # 4) SFC Double-entry accounting balance across shocks & trading
+    sim_sfc = MarketSimulation(seed=42, use_memory_db=False)
+    sim_sfc.params["auto_calendar"] = False
+    for t in range(40):
+        if t == 12:
+            sim_sfc.economy.apply_bank_shock(sim_sfc.tick, severity=0.4)
+        sim_sfc.step()
+    sfc_sum_cents = sim_sfc.economy.journal.global_sum_cents()
+    sfc_pass = sfc_sum_cents == 0 and sim_sfc.economy.journal.total_entries > 0
+    mm_pnl = round(sum(
+        (a.equity_cents(sim_sfc._marks_cents(), sim_sfc._option_marks) - a.initial_equity_cents) / 100.0
+        for aid, a in sim_sfc.ledger.accounts.items() if aid.startswith("mm_")
+    ), 2)
+
     return {
         "pure_ai_zero_oracle": {
             "pass": pure_ai_pass,
@@ -384,6 +399,12 @@ def run_invariants_audit(seed: int = 42, det_ticks: int = 40) -> dict[str, Any]:
             "cash_plus_fee_error_cents": round(cash_fee_error_cents, 8),
             "share_conservation_error": share_error,
         },
+        "sfc_accounting": {
+            "pass": sfc_pass,
+            "global_sum_cents": sfc_sum_cents,
+            "entries": sim_sfc.economy.journal.total_entries,
+            "mm_aggregate_pnl_usd": mm_pnl,
+        },
         "determinism": {
             "pass": determinism_pass,
             "seed": 2027,
@@ -391,7 +412,7 @@ def run_invariants_audit(seed: int = 42, det_ticks: int = 40) -> dict[str, Any]:
             "hash_run_1": hashes[0],
             "hash_run_2": hashes[1],
         },
-        "all_pass": pure_ai_pass and moc_pass and determinism_pass,
+        "all_pass": pure_ai_pass and moc_pass and sfc_pass and determinism_pass,
     }
 
 
@@ -440,7 +461,7 @@ def render_report(data: dict[str, Any]) -> str:
     perf = data["performance"]
 
     lines: list[str] = [
-        "# MarketSim v4 — Reproducible Benchmark Report",
+        f"# MarketSim v{meta['version']} Reproducible Benchmark Report",
         "",
         f"> **Generated:** {meta['timestamp_utc']}  ",
         f"> **Mode:** {meta['mode']} (zero live LLM API spend)  ",
@@ -516,7 +537,8 @@ def render_report(data: dict[str, Any]) -> str:
         "| Check | Result | Measured Evidence |",
         "| :--- | :---: | :--- |",
         f"| **PureAI zero-oracle** | {'PASS' if inv['pure_ai_zero_oracle']['pass'] else 'FAIL'} | `fv_drift_symbols={inv['pure_ai_zero_oracle']['fv_drift_symbols']}`, `MM={inv['pure_ai_zero_oracle']['mm_oracle_invariant']}`, `Val={inv['pure_ai_zero_oracle']['value_oracle_invariant']}`, `Short={inv['pure_ai_zero_oracle']['short_oracle_invariant']}` |",
-        f"| **MOC closing-cross conservation** | {'PASS' if inv['moc_closing_cross']['pass'] else 'FAIL'} | `fills={inv['moc_closing_cross']['fills']}`, `cash+fee_err={inv['moc_closing_cross']['cash_plus_fee_error_cents']}¢`, `share_err={inv['moc_closing_cross']['share_conservation_error']}` |",
+        f"| **MOC closing-cross conservation** | {'PASS' if inv['moc_closing_cross']['pass'] else 'FAIL'} | `fills={inv['moc_closing_cross']['fills']}`, `cash+fee_err={inv['moc_closing_cross']['cash_plus_fee_error_cents']}c`, `share_err={inv['moc_closing_cross']['share_conservation_error']}` |",
+        f"| **SFC double-entry journal** | {'PASS' if inv['sfc_accounting']['pass'] else 'FAIL'} | `global_sum_cents={inv['sfc_accounting']['global_sum_cents']}`, `entries={inv['sfc_accounting']['entries']}`, `mm_pnl=${inv['sfc_accounting']['mm_aggregate_pnl_usd']}` |",
         f"| **Determinism (SHA-256 `tape_hash`)** | {'PASS' if inv['determinism']['pass'] else 'FAIL'} | `seed={inv['determinism']['seed']}`, `ticks={inv['determinism']['ticks']}`, `{inv['determinism']['hash_run_1']}` == `{inv['determinism']['hash_run_2']}` |",
         "",
         "## 5. Performance & WebSocket Bandwidth Profile",
@@ -549,7 +571,7 @@ def run_suite(quick: bool = False) -> dict[str, Any]:
 
     results = {
         "meta": {
-            "version": "0.4.0",
+            "version": __version__,
             "profile": "quick" if quick else "full",
             "mode": "deterministic offline simulation",
             "timestamp_utc": dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat(),

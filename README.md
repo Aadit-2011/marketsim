@@ -1,10 +1,10 @@
-# MarketSim v5
+# MarketSim v6
 
-Multi-asset limit-order-book and macroeconomic simulator with 5 companies, 4 household cohorts, 3 commercial banks, a Taylor-rule central bank, 4-way parallel timelines, butterfly-effect testing, causal tracing, and a 10-view browser terminal.
+Multi-asset limit-order-book and closed-loop macroeconomic simulator with a Stock-Flow Consistent double-entry journal (`0.0c` imbalance), non-oracle quarterly DCF valuation, 5 companies, 4 household cohorts, 3 commercial banks with mark-to-market bond books, a Taylor-rule central bank, 4-way parallel timelines, Monte Carlo fans, counterfactual ablation, and a 10-view browser terminal.
 
 [![CI](https://img.shields.io/badge/CI-pytest-22c55e)](#tests) [![Python](https://img.shields.io/badge/python-3.11%2B-38bdf8)](#quick-start) [![License: MIT](https://img.shields.io/badge/License-MIT-f59e0b)](LICENSE)
 
-MarketSim v5 runs a single closed-loop economy and FIFO limit order book engine in one Python process. It does not require RabbitMQ, a Rust build, Docker, or an `npm` build step.
+MarketSim v6 runs a single closed-loop economy and FIFO limit order book engine in one Python process. It does not require RabbitMQ, a Rust build, Docker, or an `npm` build step.
 
 | Feature | ABIDES | TradingAgents | TwinMarket | MarketSim v4 |
 | :--- | :---: | :---: | :---: | :---: |
@@ -23,7 +23,16 @@ MarketSim v5 runs a single closed-loop economy and FIFO limit order book engine 
 
 ---
 
-## What's New in v0.5.0
+## What's New in v0.6.0
+- **Stock-Flow Consistent double-entry accounting** (`marketsim/engine/accounting.py`): Every wage, tax, fiscal transfer, loan, default, deposit flight, QE purchase, and exchange trade posts an integer-cent Debit and Credit pair, verified with `Hypothesis` property tests to keep `global_sum_cents() == 0`.
+- **Non-oracle public DCF valuation** (`marketsim/engine/valuation.py`): `FundamentalValueAgent` and `ShortSellerAgent` anchor to quarterly `PublicEarningsReport` snapshots released on fixed offsets (`8, 20, 32, 44, 56` mod `64`) with zero intra-quarter look-ahead, calibrated at `t=0` and reactive to live 10Y Treasury yields and credit spreads.
+- **Closed-loop bank balance sheets and bankruptcy** (`marketsim/engine/economy.py`): Commercial banks hold mark-to-market long-duration bond books (`bond_holdings_m`, `bond_duration_yrs`, `mtm_bond_loss_m`, `uninsured_share`), fire-sell `TLT` onto the live order book when reserves drop, and absorb loan write-offs when a bankrupt company triggers `HALT_DELIST` (clearing its resting order book).
+- **Wired agent and news hooks**: `strategy_weights` scales order sizes for value, momentum, short, and retail agents; `outlet_trust` updates after 20 ticks from realized directional claim accuracy and scales retail headline reactivity; `recorded_llm_decisions` logs every queued persona decision; `persona_traits` injects numerical traits into LLM prompts and heuristic sizing.
+- **Live OmniRoute reasoning-model fix** (`marketsim/llm/client.py`): Uses `max_tokens >= 500` (default `700`), `response_format` JSON mode with HTTP-400 fallback, `reasoning_content` extraction fallback, and explicit `last_raw_preview` diagnostics. Verified live against `atlas-main-v5`.
+- **Counterfactual ablation and Monte Carlo** (`marketsim/engine/multiverse.py`, `marketsim/server/app.py`): Added `POST /api/causal/ablate/{node_id}` (twin-universe `WITH` vs `WITHOUT` event delta) and `POST /api/multiverse/montecarlo` (multi-seed `p10/p50/p90` risk fan), plus structural balance-sheet `init_state` presets for 1929, 1970s oil, 1987, 2000, 2008, 2020, 2022, SVB 2023, and false-rumor bank runs.
+- **Upgraded 10-view terminal UI (`?v=5.1`)**: Topbar `SFC 0.0c` indicator, Financial Contagion Exposure Network canvas on Banks & CB, Double-Entry Money-Flow Sankey canvas on Economy, quarterly revenue sparklines on Companies, Monte Carlo table on Timelines, and Ablate Event panel on Causality.
+
+## What Was Added in v0.5.0
 - **Companies, households, banks, and central bank** (`marketsim/engine/economy.py`): 5 corporate financial statements (`NVDA`, `AAPL`, `TSLA`, `JPM`, `LMT`), 4 household income cohorts, 3 commercial banks with depositor confidence and bank-run contagion, a Taylor-rule central bank (switchable mandates plus bailout + QE), and 5 configurable government policy levers (no elections).
 - **24 transaction-derived indicators**: GDP, real GDP growth, CPI inflation, unemployment, policy rate, 10Y yield, yield curve, M2, Debt/GDP, deficit, credit spread, bank capital ratio, financial stress, 90d recession probability, consumer/business confidence, Gini, savings, market cap, aggregate P/E, short interest, average spread, herd index, and Fear & Greed.
 - **Multiverse and butterfly-effect lab** (`marketsim/engine/multiverse.py`): Full-state checkpoints with `_clone_sim()`, 4-way parallel timeline branching (Baseline, Rate Cut, Bank Bailout + QE, Austerity/Hike), and controlled-RNG twin-universe perturbation tests.
@@ -100,14 +109,19 @@ All values below come verbatim from deterministic offline runs in [`benchmarks/R
 
 | Benchmark | Metric | Measured Value |
 | :--- | :--- | :--- |
-| Calm stylized facts (5 seeds, 200t, no shocks) | `NVDA` kurt / vol ACF1 / mid ACF1 | `2.06 ± 1.39` (`4/5`) / `0.274 ± 0.085` (`5/5`) / `0.152` |
-| Calm stylized facts (5 seeds, 200t, no shocks) | `SPY` kurt / vol ACF1 / mid ACF1 | `2.98 ± 2.75` (`5/5`) / `0.271 ± 0.045` (`5/5`) / `-0.081` |
+| Calm stylized facts (5 seeds, 200t, no shocks) | `NVDA` kurt / vol ACF1 / mid ACF1 | `-0.18 ± 0.20` (`0/5`) / `0.125 ± 0.044` (`4/5`) / `-0.190` |
+| Calm stylized facts (5 seeds, 200t, no shocks) | `SPY` kurt / vol ACF1 / mid ACF1 | `0.58 ± 0.46` (`1/5`) / `0.104 ± 0.044` (`4/5`) / `-0.209` |
+| Calm stylized facts (5 seeds, 200t, no shocks) | `BTC` kurt / vol ACF1 / mid ACF1 | `1.46 ± 0.96` (`3/5`) / `0.183 ± 0.050` (`5/5`) / `0.326` |
 | Calm book health (5 seeds, 200t) | `empty_book_observations` | `0` |
-| Circuit-breaker A/B (`war_hormuz`, 3 seeds) | `SPY` max DD (`CB ON` vs `CB OFF`) | `-11.43% ± 1.76%` vs `-10.30% ± 0.92%` |
-| Circuit-breaker A/B (`war_hormuz`, 3 seeds) | `NVDA` max DD (`CB ON` vs `CB OFF`) | `-15.12% ± 1.33%` vs `-13.13% ± 1.61%` |
-| Invariants audit | PureAI zero-oracle / MOC conservation / Determinism | `PASS` / `0.0¢` and `0` share err / `276ec27ffcbd445b` |
-| Throughput (`seed=42`, 120t) | Ticks/sec, mean / p95 step latency | `122.83 ticks/sec`, `8.140 ms` / `12.469 ms` |
-| WebSocket bandwidth | Full snapshot vs delta frame | `73.74 KB` vs `12.20 KB` (83.5% reduction) |
+| Circuit-breaker A/B (`war_hormuz`, 3 seeds) | `SPY` max DD (`CB ON` vs `CB OFF`) | `-14.31% ± 0.96%` vs `-14.65% ± 0.60%` |
+| Circuit-breaker A/B (`war_hormuz`, 3 seeds) | `NVDA` max DD (`CB ON` vs `CB OFF`) | `-18.37% ± 0.72%` vs `-19.03% ± 1.44%` |
+| Circuit-breaker A/B (`war_hormuz`, 3 seeds) | Liquidations (`CB ON` vs `CB OFF`) | `53.33` vs `60.00` (`4.00` halts vs `0.00`) |
+| Invariants audit | PureAI zero-oracle / MOC conservation / Determinism | `PASS` / `0.0c` and `0` share err / `09a5680177d2e9af` |
+| SFC double-entry journal | `global_sum_cents` / entries / MM PnL | `0` (`PASS`) / `5346` / `$4272.07` |
+| Throughput (`seed=42`, 120t) | Ticks/sec, mean / p95 step latency | `105.04 ticks/sec`, `9.519 ms` / `13.699 ms` |
+| WebSocket bandwidth | Full snapshot vs delta frame | `80.08 KB` vs `12.63 KB` (84.2% reduction) |
+
+Note on calm-market kurtosis: switching `FundamentalValueAgent` from noisy tick-by-tick `fair_value_ticks` to quarterly public DCF reports eliminated intra-quarter look-ahead and kept volatility clustering passing on 4/5 to 5/5 runs across all four assets, while lowering calm-market kurtosis on equities (`NVDA` `-0.18`, `SPY` `0.58`) compared to `v0.5.0`.
 
 See [benchmarks/REPORT.md](benchmarks/REPORT.md) for the full crisis calibration tables (`war_hormuz`, `bank_crisis`, `ethical_scandal`, `earnings_beat_weak_guide`), `GOLD`/`BTC` stylized facts, and Roll spreads.
 

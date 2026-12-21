@@ -205,3 +205,89 @@ class MultiverseManager:
             "curve": curve,
         }
         return self.last_butterfly
+
+    def ablate_event(self, base_sim: Any, node_id: int, ticks: int = 50) -> dict:
+        """True counterfactual ablation: compare twin universes WITH vs WITHOUT one causal event."""
+        node = base_sim.economy.causal.get(node_id)
+        if node is None:
+            return {"error": f"Causal node #{node_id} not found"}
+        a = _clone_sim(base_sim)
+        b = _clone_sim(base_sim)
+        a.params["auto_calendar"] = False
+        b.params["auto_calendar"] = False
+        # World A replays the shock/policy; World B skips it.
+        if node.kind == "BANK_RUN":
+            a.economy.apply_bank_shock(a.tick, severity=0.40)
+        elif node.kind == "RATE_MOVE":
+            delta = float(node.state_delta.get("rate_pct", 0.5))
+            a.economy.cb.policy_rate_pct = max(0.0, min(14.0, a.economy.cb.policy_rate_pct + delta))
+        elif node.kind == "BAILOUT":
+            a.economy.central_bank_bailout(a.tick, amount_m=50000.0)
+        elif node.kind in {"SHOCK", "RUMOR"} and node.symbol in a.assets:
+            a.inject_preset("war_hormuz" if "oil" in node.summary.lower() else "flash_crash", target_symbol=node.symbol)
+        else:
+            a.inject_preset("liquidity_vacuum", target_symbol=node.symbol if node.symbol in a.assets else "SPY")
+
+        for _ in range(ticks):
+            a.step()
+            b.step()
+
+        spy_a = (a.assets["SPY"].book.last_trade_ticks / max(a.assets["SPY"].open_price_ticks, 1) - 1.0) * 100.0
+        spy_b = (b.assets["SPY"].book.last_trade_ticks / max(b.assets["SPY"].open_price_ticks, 1) - 1.0) * 100.0
+        return {
+            "node_id": node_id,
+            "kind": node.kind,
+            "symbol": node.symbol,
+            "summary": node.summary,
+            "ticks": ticks,
+            "with_event": {"spy_pct": round(spy_a, 2), "gdp": a.economy.gdp_growth_pct, "unemp": a.economy.unemployment_pct, "vix": a.vix, "bank_fails": sum(1 for x in a.economy.banks if x.failed)},
+            "without_event": {"spy_pct": round(spy_b, 2), "gdp": b.economy.gdp_growth_pct, "unemp": b.economy.unemployment_pct, "vix": b.vix, "bank_fails": sum(1 for x in b.economy.banks if x.failed)},
+            "delta": {
+                "spy_pp": round(spy_a - spy_b, 2),
+                "gdp_pp": round(a.economy.gdp_growth_pct - b.economy.gdp_growth_pct, 2),
+                "unemp_pp": round(a.economy.unemployment_pct - b.economy.unemployment_pct, 2),
+                "vix_diff": round(a.vix - b.vix, 1),
+                "bank_fails_diff": sum(1 for x in a.economy.banks if x.failed) - sum(1 for x in b.economy.banks if x.failed),
+            },
+        }
+
+    def run_montecarlo(self, base_sim: Any, n_runs: int = 16, ticks: int = 50, shock: str = "war_hormuz") -> dict:
+        """Multi-seed Monte Carlo fan (p10 / p50 / p90) with zero LLM spend and zero live-sim clone race."""
+        import statistics
+        sim_cls = type(base_sim)
+        base_seed = int(base_sim.seed)
+        base_params = dict(base_sim.params)
+        n = max(4, min(40, int(n_runs)))
+        spy_ends, gdp_ends, unemp_ends, vix_ends, rec_cnt = [], [], [], [], 0
+        for i in range(n):
+            s = sim_cls(seed=base_seed + i * 31, use_memory_db=False)
+            s.params.update(base_params)
+            s.params["auto_calendar"] = False
+            if shock:
+                s.inject_preset(shock)
+            for _ in range(ticks):
+                s.step()
+            spy_ends.append((s.assets["SPY"].book.last_trade_ticks / max(s.assets["SPY"].open_price_ticks, 1) - 1.0) * 100.0)
+            gdp_ends.append(s.economy.gdp_growth_pct)
+            unemp_ends.append(s.economy.unemployment_pct)
+            vix_ends.append(s.vix)
+            if s.economy.gdp_growth_pct < 0 or s.economy.recession_prob_pct > 50:
+                rec_cnt += 1
+
+        def pcts(vals: list[float]) -> dict:
+            sv = sorted(vals)
+            return {
+                "p10": round(sv[max(0, int(len(sv) * 0.1))], 2),
+                "p50": round(statistics.median(sv), 2),
+                "p90": round(sv[min(len(sv) - 1, int(len(sv) * 0.9))], 2),
+                "mean": round(sum(sv) / len(sv), 2),
+            }
+
+        return {
+            "n_runs": n, "ticks": ticks, "shock": shock,
+            "recession_share_pct": round((rec_cnt / n) * 100.0, 1),
+            "spy_pct": pcts(spy_ends),
+            "gdp_growth": pcts(gdp_ends),
+            "unemployment": pcts(unemp_ends),
+            "vix": pcts(vix_ends),
+        }

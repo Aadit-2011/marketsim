@@ -21,8 +21,15 @@ class FundamentalValueAgent(Agent):
         if rng.random() > 0.36:
             return AgentIntent()
         spec = ASSET_MAP[self.symbol]
-        # In PureAI mode, estimate value endogenously from trailing traded EMA — zero oracle peek!
-        base_anchor = view.ema_slow_ticks if view.params.get("llm_only_discovery") else view.fair_value_ticks
+        # Public DCF valuation (zero intra-quarter look-ahead) or trailing EMA in PureAI mode.
+        pure_ai = bool(view.params.get("llm_only_discovery"))
+        pub_dcf = view.params.get(f"_public_dcf_ticks_{self.symbol}")
+        if pure_ai:
+            base_anchor = float(view.ema_slow_ticks)
+        elif pub_dcf is not None and pub_dcf > 0:
+            base_anchor = float(pub_dcf)
+        else:
+            base_anchor = float(view.fair_value_ticks)
         est_fv = base_anchor * (1.0 + self._belief_offset)
         ref = view.book.mid_ticks
         if ref <= 0:
@@ -31,7 +38,8 @@ class FundamentalValueAgent(Agent):
         if abs(gap) < 0.006:
             return AgentIntent()
         side = Side.BUY if gap > 0 else Side.SELL
-        scale = min(2.4, abs(gap) / 0.016)
+        strat_w = float(view.params.get(f"_strat_w_{self.species}", 1.0))
+        scale = min(2.4, abs(gap) / 0.016) * max(0.5, min(1.6, strat_w))
         qty = max(1, int(round(spec.lot_size * rng.uniform(0.35, 0.85) * scale)))
         if abs(gap) > 0.022:
             return AgentIntent(orders=[OrderRequest(self.agent_id, self.species, side, OrderType.MARKET, qty, tag="VAL_MKT", symbol=self.symbol)])
@@ -74,7 +82,8 @@ class MomentumAgent(Agent):
                 return AgentIntent(orders=[OrderRequest(self.agent_id, self.species, side, OrderType.MARKET, max(1, min(abs(pos), spec.lot_size // 2)), tag="MOM_FLAT", symbol=self.symbol)])
             return AgentIntent()
         side = Side.BUY if signal > 0 else Side.SELL
-        strength = min(1.9, abs(signal) / 72.0)
+        strat_w = float(view.params.get(f"_strat_w_{self.species}", 1.0))
+        strength = min(1.9, abs(signal) / 72.0) * max(0.5, min(1.6, strat_w))
         # Quiet baseline sizing keeps calm VIX low (~16-20) and sharpens burst kurtosis.
         base_q = spec.lot_size * rng.uniform(0.11, 0.22) * strength
         # Rare heavy-tailed institutional block sweep initiates endogenous vol clusters.
@@ -103,9 +112,12 @@ class ShortSellerAgent(Agent):
             cover = max(1, int(abs(pos) * rng.uniform(0.25, 0.5)))
             return AgentIntent(orders=[OrderRequest(self.agent_id, self.species, Side.BUY, OrderType.MARKET, cover, tag="SHORT_STOP", symbol=self.symbol)])
         pure_ai = bool(view.params.get("llm_only_discovery"))
-        fv_rich = 0.0 if pure_ai else (view.last_price_ticks - view.fair_value_ticks) / max(view.fair_value_ticks, 1)
+        pub_dcf = view.params.get(f"_public_dcf_ticks_{self.symbol}")
+        anchor = float(pub_dcf) if (pub_dcf is not None and pub_dcf > 0) else float(view.fair_value_ticks)
+        fv_rich = 0.0 if pure_ai else (view.last_price_ticks - anchor) / max(anchor, 1.0)
+        strat_w = float(view.params.get(f"_strat_w_{self.species}", 1.0))
         if view.zscore_20 > 1.15 or view.rsi_14 > 66 or fv_rich > 0.022:
-            qty = max(1, int(round(spec.lot_size * rng.uniform(0.5, 1.0) * short_mult)))
+            qty = max(1, int(round(spec.lot_size * rng.uniform(0.5, 1.0) * short_mult * max(0.5, min(1.6, strat_w)))))
             return AgentIntent(orders=[OrderRequest(self.agent_id, self.species, Side.SELL, OrderType.MARKET, qty, tag="SHORT_PRESS", symbol=self.symbol)])
         if pos < 0 and (view.zscore_20 < -1.0 or view.rsi_14 < 36):
             qty = max(1, min(abs(pos), int(spec.lot_size * rng.uniform(0.4, 0.9))))
@@ -124,16 +136,18 @@ class RetailNoiseAgent(Agent):
     def on_step(self, view: MarketView, account: Account, rng: random.Random) -> AgentIntent:
         spec = ASSET_MAP[self.symbol]
         panic_mult = float(view.params.get("retail_panic", 1.0))
+        trust_mult = max(0.35, min(1.35, float(view.params.get("_news_trust_mult", 1.0))))
+        strat_w = float(view.params.get(f"_strat_w_{self.species}", 1.0))
         vol_excite = min(1.0, max(0.0, (view.realized_vol_bps / 40.0) - 0.60))
         move_excite = min(1.0, abs(view.ret_5_bps) / 105.0)
         self._burst = min(1.9, self._burst * 0.74 + 0.10 * vol_excite + 0.14 * move_excite)
         if rng.random() < 0.028:
             self._burst = min(1.9, self._burst + rng.uniform(0.75, 1.50))
 
-        act_prob = min(0.50, 0.16 + abs(view.sentiment) * 0.14 * panic_mult + 0.14 * self._burst)
+        act_prob = min(0.50, 0.16 + abs(view.sentiment) * 0.14 * panic_mult * trust_mult + 0.14 * self._burst)
         if rng.random() > act_prob:
             return AgentIntent()
-        herd = (view.sentiment * 0.38 + (view.ret_5_bps / 340.0) * 0.12 + view.ofi * 0.08) * panic_mult
+        herd = (view.sentiment * 0.38 * trust_mult + (view.ret_5_bps / 340.0) * 0.12 + view.ofi * 0.08) * panic_mult
         score = herd + rng.gauss(0.0, 0.78 * (1.0 + 0.25 * self._burst))
         if abs(score) < 0.18:
             return AgentIntent()
@@ -145,7 +159,7 @@ class RetailNoiseAgent(Agent):
                 side = Side.BUY
             else:
                 return AgentIntent()
-        base_q = spec.lot_size * rng.uniform(0.09, 0.24) * (1.25 if abs(score) > 0.75 else 1.0)
+        base_q = spec.lot_size * rng.uniform(0.09, 0.24) * (1.25 if abs(score) > 0.75 else 1.0) * max(0.5, min(1.6, strat_w))
         if self._burst >= 0.50:
             # Heavy-tailed burst sweep size (power-law Pareto/Lomax tail).
             base_q *= min(3.0, 0.80 + 0.42 * _pareto_mult(rng, alpha=2.5, cap=4.2))

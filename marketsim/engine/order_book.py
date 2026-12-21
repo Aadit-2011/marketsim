@@ -142,6 +142,16 @@ class LimitOrderBook:
     def cancel_all_for_agent(self, agent_id: str) -> int:
         return sum(1 for oid in list(self._agent_orders.get(agent_id, ())) if self.cancel_order(oid))
 
+    def clear_all(self) -> None:
+        """Clear all resting and conditional orders (used on bankruptcy / delisting)."""
+        self._bids.clear()
+        self._asks.clear()
+        self._bid_prices.clear()
+        self._ask_prices.clear()
+        self._orders_by_id.clear()
+        self._conditionals.clear()
+        self._agent_orders.clear()
+
     def open_orders_for_agent(self, agent_id: str) -> list[dict]:
         out = []
         for oid in sorted(self._agent_orders.get(agent_id, ())):

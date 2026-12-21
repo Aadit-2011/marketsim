@@ -96,6 +96,8 @@ class OpenAICompatClient:
         self.tier_counts: dict[str, int] = {"fast": 0, "workhorse": 0, "frontier": 0}
         self._tier_cooldown_until: dict[str, float] = {"fast": 0.0, "workhorse": 0.0, "frontier": 0.0}
         self.last_error = ""
+        self.last_raw_preview = ""
+        self._supports_json_mode = True
         self.last_latency_ms = 0
         self.avg_latency_ms = 0.0
         self.in_flight = 0
@@ -189,7 +191,7 @@ class OpenAICompatClient:
             self.last_error = f"Probe failed: {type(exc).__name__}"
             return []
 
-    async def complete_json(self, system_prompt: str, user_prompt: str, tier: str = "workhorse", max_tokens: int = 200) -> tuple[Optional[dict], str]:
+    async def complete_json(self, system_prompt: str, user_prompt: str, tier: str = "workhorse", max_tokens: int = 700) -> tuple[Optional[dict], str]:
         if not self.configured:
             return None, self.model_for_tier(tier)
         reason = self.budget_exhausted_reason()
@@ -217,15 +219,22 @@ class OpenAICompatClient:
                 headers["Authorization"] = f"Bearer {self.config.api_key}"
             payload = {
                 "model": model,
-                "temperature": 0.78 if t == "fast" else 0.62,
-                "max_tokens": max_tokens,
+                "temperature": 0.78 if t == "fast" else 0.55,
+                "max_tokens": max(max_tokens, 500),
                 "messages": [{"role": "system", "content": system_prompt}, {"role": "user", "content": user_prompt}],
             }
+            if self._supports_json_mode:
+                payload["response_format"] = {"type": "json_object"}
             t0 = time.perf_counter()
             self.in_flight += 1
             self.budget_calls_used += 1
             try:
                 resp = await self._client.post(url, headers=headers, json=payload)
+                # Graceful fallback if provider/model rejects response_format.
+                if resp.status_code == 400 and self._supports_json_mode and "response_format" in (resp.text or "").lower():
+                    self._supports_json_mode = False
+                    payload.pop("response_format", None)
+                    resp = await self._client.post(url, headers=headers, json=payload)
                 elapsed = int((time.perf_counter() - t0) * 1000)
                 self.last_latency_ms = elapsed
                 if resp.status_code == 429:
@@ -242,11 +251,23 @@ class OpenAICompatClient:
                 used_tok = int(usage.get("total_tokens") or (len(system_prompt) + len(user_prompt)) // 4 + 120)
                 self.est_tokens += used_tok
                 self.budget_tokens_used += used_tok
-                content = data.get("choices", [{}])[0].get("message", {}).get("content", "")
+                choice = (data.get("choices") or [{}])[0]
+                msg = choice.get("message") or {}
+                content = msg.get("content") or ""
+                self.last_raw_preview = content[:160]
                 parsed = extract_json_object(content)
                 if parsed is None:
+                    # Try recovering JSON if model placed it at the end of reasoning_content.
+                    rc = msg.get("reasoning_content") or msg.get("reasoning") or ""
+                    if rc:
+                        parsed = extract_json_object(rc)
+                if parsed is None:
                     self.calls_err += 1
-                    self.last_error = f"Non-JSON ({model})"
+                    fr = choice.get("finish_reason", "")
+                    if not content.strip() and fr == "length":
+                        self.last_error = f"Truncated in reasoning ({model})"
+                    else:
+                        self.last_error = f"Non-JSON ({model}, fr={fr})"
                     continue
                 self.calls_ok += 1
                 self.tier_counts[t] = self.tier_counts.get(t, 0) + 1
@@ -286,6 +307,7 @@ class OpenAICompatClient:
             "last_latency_ms": self.last_latency_ms,
             "avg_latency_ms": int(round(self.avg_latency_ms)),
             "last_error": self.last_error,
+            "last_raw_preview": self.last_raw_preview,
             "discovered_models": self.discovered_models,
         }
 

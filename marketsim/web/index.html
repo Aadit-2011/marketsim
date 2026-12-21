@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>MarketSim v5 — Autonomous Financial & Economic Terminal</title>
-  <link rel="stylesheet" href="/static/styles.css?v=5.0" />
+  <title>MarketSim v6 — Autonomous Financial & Economic Terminal</title>
+  <link rel="stylesheet" href="/static/styles.css?v=5.1" />
 </head>
 <body>
   <div class="app-shell">
@@ -15,7 +15,7 @@
         <div class="brand-lockup">
           <span class="conn-dot" id="conn-dot" title="WebSocket status"></span>
           <span class="brand-name">MARKETSIM</span>
-          <span class="brand-ver">v5</span>
+          <span class="brand-ver">v6</span>
         </div>
         <div class="clock-chip">
           <span id="clk-day">D1</span>
@@ -25,6 +25,7 @@
         <div class="kpi-pill"><span>VIX</span><b id="m-vix">16.4</b></div>
         <div class="kpi-pill hide-md"><span>STRESS</span><b id="m-stress">18</b></div>
         <div class="kpi-pill hide-md"><span>RATE</span><b id="m-rate">4.25%</b></div>
+        <div class="kpi-pill hide-lg" title="Stock-Flow Consistent double-entry ledger balance"><span>SFC</span><b id="m-sfc" class="pos">0.0¢</b></div>
         <div class="kpi-pill hide-lg"><span>AGENTS</span><b id="m-agents">218</b></div>
         <span id="scen-badge" class="scen-pill hidden"></span>
       </div>
@@ -311,6 +312,10 @@
             <div class="card-head"><h3>Macro Time Series</h3><span class="mono tiny muted">Real-time simulation history</span></div>
             <div class="canvas-box h-240"><canvas id="macro-canvas-2"></canvas></div>
           </div>
+          <div class="card">
+            <div class="card-head"><h3>Double-Entry Money-Flow Sankey (SFC)</h3><span id="sfc-meta" class="mono tiny muted">0.0¢ imbalance · live journal</span></div>
+            <div class="canvas-box h-240"><canvas id="sankey-canvas"></canvas></div>
+          </div>
         </section>
 
         <!-- VIEW: BANKS & CB -->
@@ -342,6 +347,10 @@
                 <button id="btn-bailout" class="btn-top btn-accent">Emergency Bailout + QE ($55B)</button>
               </div>
             </div>
+          </div>
+          <div class="card">
+            <div class="card-head"><h3>Financial Contagion Exposure Network</h3><span class="mono tiny muted">Loans · Mortgages · Reserves · Bonds (red = stress)</span></div>
+            <div class="canvas-box h-240"><canvas id="network-canvas"></canvas></div>
           </div>
         </section>
 
@@ -433,6 +442,25 @@
             <div id="bf-meta" class="mono tiny muted pb-4">Controlled-RNG twin universes. Zero extra LLM spend.</div>
             <div class="canvas-box h-200"><canvas id="butterfly-canvas"></canvas></div>
           </div>
+          <div class="card">
+            <div class="card-head">
+              <h3>Monte Carlo Risk Fan (p10 / p50 / p90)</h3>
+              <div class="row gap-6 wrap">
+                <select id="mc-shock" class="nl-select">
+                  <option value="war_hormuz">Hormuz Oil Shock</option>
+                  <option value="bank_crisis">Bank Crisis</option>
+                  <option value="flash_crash">Flash Crash</option>
+                  <option value="fed_rate_hike">Fed Rate Hike</option>
+                  <option value="fed_cut_qe">Fed Cut &amp; QE</option>
+                </select>
+                <label class="field-inline"><span>Runs</span><input id="mc-runs" type="number" min="4" max="40" value="12" class="mini-input" style="width:52px" /></label>
+                <label class="field-inline"><span>Ticks</span><input id="mc-ticks" type="number" min="16" max="120" value="40" class="mini-input" style="width:52px" /></label>
+                <button id="btn-run-mc" class="btn-top btn-accent">Run Monte Carlo</button>
+              </div>
+            </div>
+            <div id="mc-meta" class="mono tiny muted pb-4">Multi-seed distribution with zero LLM spend.</div>
+            <div class="table-wrap"><table class="data-table"><thead><tr><th>Metric</th><th class="num">p10</th><th class="num">p50 (Median)</th><th class="num">p90</th><th class="num">Mean</th></tr></thead><tbody id="tbl-mc"></tbody></table></div>
+          </div>
         </section>
 
         <!-- VIEW: CAUSALITY -->
@@ -447,7 +475,8 @@
               <div id="causal-list" class="stack-xs scroll-420"></div>
             </div>
             <div class="card">
-              <div class="card-head"><h3>Backward Cause Chain</h3><span id="causal-meta" class="mono tiny muted">No node selected</span></div>
+              <div class="card-head"><h3>Backward Cause Chain</h3><div class="row gap-6"><span id="causal-meta" class="mono tiny muted">No node selected</span><button id="btn-ablate" class="btn-mini warn-solid" disabled>Ablate Event</button></div></div>
+              <div id="ablate-box" class="llm-stats hidden" style="margin-bottom:8px"></div>
               <div id="causal-chain" class="chain-view muted">Select an event on the left to inspect its contributing history.</div>
             </div>
           </div>
@@ -556,7 +585,7 @@ GET  /api/causal/trace/{NODE_ID}</pre>
     </form>
   </dialog>
 
-  <script src="/static/charts.js?v=5.0"></script>
-  <script src="/static/app.js?v=5.0"></script>
+  <script src="/static/charts.js?v=5.2"></script>
+  <script src="/static/app.js?v=5.2"></script>
 </body>
 </html>

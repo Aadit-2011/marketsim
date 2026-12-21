@@ -14,6 +14,7 @@ from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from .. import __version__
 from ..engine.assets import ASSET_MAP
 from ..engine.calendar import SCENARIOS, session_clock
 from ..engine.disruptions import DISRUPTION_PRESETS
@@ -84,6 +85,17 @@ class CheckpointBody(BaseModel):
 class TimelinesBody(BaseModel):
     ticks: int = Field(default=60, ge=16, le=240)
     checkpoint_id: Optional[str] = None
+    branches: Optional[list[dict]] = None
+
+
+class MonteCarloBody(BaseModel):
+    n_runs: int = Field(default=16, ge=4, le=40)
+    ticks: int = Field(default=50, ge=16, le=180)
+    shock: str = "war_hormuz"
+
+
+class AblateBody(BaseModel):
+    ticks: int = Field(default=50, ge=16, le=160)
 
 
 class ButterflyBody(BaseModel):
@@ -256,7 +268,7 @@ def create_app() -> FastAPI:
         yield
         await controller.shutdown()
 
-    app = FastAPI(title="MarketSim v5", version="0.5.0", lifespan=lifespan)
+    app = FastAPI(title="MarketSim", version=__version__, lifespan=lifespan)
     app.state.controller = controller
 
     @app.get("/")
@@ -363,6 +375,13 @@ def create_app() -> FastAPI:
         if body.mode == "news" and controller.scheduler.llm_enabled and controller.llm_client.configured:
             llm_parsed = await controller.scheduler.interpret_disruption(body.headline)
         ev = controller.sim.inject_custom(body.headline, target_symbol=body.target, bias=body.bias, mode=body.mode, llm_parsed=llm_parsed)
+        if llm_parsed:
+            if llm_parsed.get("corp_tax_delta"):
+                controller.sim.economy.gov.corp_tax_pct = max(0.0, min(60.0, controller.sim.economy.gov.corp_tax_pct + float(llm_parsed["corp_tax_delta"])))
+            if llm_parsed.get("rate_delta_pct"):
+                controller.sim.economy.cb.policy_rate_pct = max(0.0, min(14.0, controller.sim.economy.cb.policy_rate_pct + float(llm_parsed["rate_delta_pct"])))
+            if llm_parsed.get("bank_shock_severity"):
+                controller.sim.economy.apply_bank_shock(controller.sim.tick, severity=max(0.1, min(0.7, float(llm_parsed["bank_shock_severity"]))))
         controller.sim.economy.causal.record(controller.sim.tick, "RUMOR" if body.mode == "rumor" else "SHOCK", ev["primary_symbol"], ev["headline"], "warn" if body.mode == "rumor" else "danger", state_delta=ev.get("impacts", {}))
         controller.sim.economy.queue_article(controller.sim.tick, "insider_daily" if body.mode == "rumor" else "global_wire", ev["title"], ev["headline"], ev["primary_symbol"], ev["credibility"], ev["category"])
         controller.scheduler.trigger_event_wave(ev["category"], ev["primary_symbol"], is_rumor=(body.mode == "rumor"))
@@ -428,8 +447,15 @@ def create_app() -> FastAPI:
 
     @app.post("/api/multiverse/timelines")
     async def run_timelines(body: TimelinesBody):
-        res = await asyncio.to_thread(controller.sim.multiverse.run_four_way, controller.sim, body.ticks, body.checkpoint_id)
+        res = await asyncio.to_thread(controller.sim.multiverse.run_four_way, controller.sim, body.ticks, body.checkpoint_id, body.branches)
         await controller.broadcast(full=True)
+        return res
+
+    @app.post("/api/multiverse/montecarlo")
+    async def run_montecarlo(body: MonteCarloBody):
+        if body.shock and body.shock not in DISRUPTION_PRESETS:
+            raise HTTPException(status_code=404, detail="Unknown shock preset")
+        res = await asyncio.to_thread(controller.sim.multiverse.run_montecarlo, controller.sim, body.n_runs, body.ticks, body.shock)
         return res
 
     @app.post("/api/multiverse/butterfly")
@@ -441,6 +467,14 @@ def create_app() -> FastAPI:
     @app.get("/api/causal/trace/{node_id}")
     async def causal_trace(node_id: int):
         return {"node_id": node_id, "chain": controller.sim.economy.causal.trace_chain(node_id)}
+
+    @app.post("/api/causal/ablate/{node_id}")
+    async def causal_ablate(node_id: int, body: Optional[AblateBody] = None):
+        ticks = body.ticks if body else 50
+        res = await asyncio.to_thread(controller.sim.multiverse.ablate_event, controller.sim, node_id, ticks)
+        if "error" in res:
+            raise HTTPException(status_code=404, detail=res["error"])
+        return res
 
     @app.get("/api/agent/{agent_id}/inspect")
     async def inspect_agent(agent_id: str):

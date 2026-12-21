@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 
 TICKS_PER_DAY = 130  # ~10 ticks = ~30 minutes of simulated session clock.
@@ -62,6 +62,7 @@ class ScenarioDef:
     title: str
     subtitle: str
     beats: tuple[ScenarioBeat, ...]
+    init_state: dict = field(default_factory=dict)
 
 
 SCENARIOS: dict[str, ScenarioDef] = {
@@ -111,90 +112,129 @@ SCENARIOS: dict[str, ScenarioDef] = {
     ),
     "banking_liquidity_crunch": ScenarioDef(
         id="banking_liquidity_crunch",
-        title="Credit & Bank Run Shock",
-        subtitle="Deposit freeze → bank contagion → GOLD & BTC rally → Fed liquidity backstop.",
+        title="SVB 2023 Duration & Bank Run",
+        subtitle="Rapid hikes hit long-duration bonds -> uninsured deposit flight -> TLT fire-sales -> Fed backstop.",
         beats=(
             ScenarioBeat(2, "preset", "bank_crisis", "JPM"),
             ScenarioBeat(26, "preset", "liquidity_vacuum", "JPM"),
             ScenarioBeat(54, "preset", "gold_rush", "GOLD"),
             ScenarioBeat(78, "preset", "fed_cut_qe", "ALL"),
         ),
+        init_state={
+            "policy_rate_pct": 5.25,
+            "ten_year_yield_pct": 5.15,
+            "inflation_pct": 4.9,
+            "bank_duration_mult": 1.35,
+            "bank_uninsured_share": 0.78,
+            "bank_conf_delta": -18.0,
+        },
     ),
     "crash_1929": ScenarioDef(
         id="crash_1929",
         title="1929 Leverage & Bank Bust",
-        subtitle="Margin euphoria → liquidity freeze → forced liquidation cascade → bank failures.",
+        subtitle="Margin euphoria -> liquidity freeze -> forced liquidation cascade -> bank failures.",
         beats=(
             ScenarioBeat(2, "preset", "short_squeeze", "SPY"),
             ScenarioBeat(18, "preset", "flash_crash", "SPY"),
             ScenarioBeat(40, "preset", "bank_crisis", "JPM"),
             ScenarioBeat(68, "preset", "liquidity_vacuum", "ALL"),
         ),
+        init_state={
+            "short_leverage": 1.9,
+            "retail_panic": 1.65,
+            "policy_rate_pct": 6.0,
+            "bank_equity_mult": 0.68,
+            "corp_debt_mult": 1.35,
+        },
     ),
     "oil_1970s": ScenarioDef(
         id="oil_1970s",
         title="1970s Oil Stagflation",
-        subtitle="Energy embargo → crude surges → persistent inflation → aggressive rate hikes.",
+        subtitle="Energy embargo -> crude surges -> persistent inflation -> aggressive rate hikes.",
         beats=(
             ScenarioBeat(2, "preset", "war_hormuz", "OIL"),
             ScenarioBeat(24, "custom", "OPEC cuts output 25% — crude shortages spread across manufacturing", "OIL"),
             ScenarioBeat(48, "preset", "fed_rate_hike", "ALL"),
             ScenarioBeat(76, "preset", "fed_rate_hike", "ALL"),
         ),
+        init_state={
+            "inflation_pct": 7.8,
+            "policy_rate_pct": 8.5,
+            "ten_year_yield_pct": 9.1,
+            "cb_regime": "INFLATION_HAWK",
+            "gdp_growth_pct": 0.6,
+        },
     ),
     "black_monday_1987": ScenarioDef(
         id="black_monday_1987",
         title="1987 Automated Flash Crash",
-        subtitle="Mechanical selling feedback → market makers pull quotes → sharp circuit-breaker cascade.",
+        subtitle="Mechanical selling feedback -> market makers pull quotes -> sharp circuit-breaker cascade.",
         beats=(
             ScenarioBeat(2, "preset", "liquidity_vacuum", "SPY"),
             ScenarioBeat(16, "preset", "flash_crash", "SPY"),
             ScenarioBeat(42, "preset", "fed_cut_qe", "ALL"),
         ),
+        init_state={"mm_fear": 1.75, "retail_panic": 1.45, "policy_rate_pct": 7.25},
     ),
     "dotcom_2000": ScenarioDef(
         id="dotcom_2000",
         title="2000 Dot-Com Unwind",
-        subtitle="Tech euphoria peaks → earnings miss → capital drains from high-beta tech into bonds & gold.",
+        subtitle="Tech euphoria peaks -> earnings miss -> capital drains from high-beta tech into bonds & gold.",
         beats=(
             ScenarioBeat(2, "preset", "short_squeeze", "NVDA"),
             ScenarioBeat(22, "preset", "earnings_beat_weak_guide", "NVDA"),
             ScenarioBeat(48, "custom", "Tech startups fail to refinance — AI/chip capex orders slashed", "NVDA"),
             ScenarioBeat(74, "preset", "gold_rush", "GOLD"),
         ),
+        init_state={"policy_rate_pct": 6.5, "corp_debt_mult": 1.25, "retail_panic": 1.35},
     ),
     "gfc_2008": ScenarioDef(
         id="gfc_2008",
         title="2008 Credit & Contagion",
-        subtitle="Loan defaults spike → bank runs → global liquidity crunch → emergency central-bank bailout.",
+        subtitle="Loan defaults spike -> bank runs -> global liquidity crunch -> emergency central-bank bailout.",
         beats=(
             ScenarioBeat(2, "preset", "bank_crisis", "JPM"),
             ScenarioBeat(22, "preset", "liquidity_vacuum", "ALL"),
             ScenarioBeat(46, "preset", "flash_crash", "SPY"),
             ScenarioBeat(74, "preset", "fed_cut_qe", "ALL"),
         ),
+        init_state={
+            "bank_equity_mult": 0.62,
+            "bank_default_delta": 2.8,
+            "bank_conf_delta": -16.0,
+            "corp_debt_mult": 1.45,
+            "unemployment_pct": 6.2,
+            "short_leverage": 1.6,
+        },
     ),
     "pandemic_2020": ScenarioDef(
         id="pandemic_2020",
         title="2020 Supply-Demand Freeze",
-        subtitle="Sudden shutdown → equities dump & oil collapses → historic QE & liquidity flood.",
+        subtitle="Sudden shutdown -> equities dump & oil collapses -> historic QE & liquidity flood.",
         beats=(
             ScenarioBeat(2, "preset", "flash_crash", "ALL"),
             ScenarioBeat(20, "preset", "liquidity_vacuum", "AAPL"),
             ScenarioBeat(44, "preset", "fed_cut_qe", "ALL"),
             ScenarioBeat(70, "preset", "gold_rush", "GOLD"),
         ),
+        init_state={"gdp_growth_pct": -1.5, "unemployment_pct": 7.5, "spending_idx": 122.0},
     ),
     "inflation_2022": ScenarioDef(
         id="inflation_2022",
         title="2022 Inflation Tightening",
-        subtitle="Hot CPI → repeated rate hikes → bonds & high-duration tech sell off together.",
+        subtitle="Hot CPI -> repeated rate hikes -> bonds & high-duration tech sell off together.",
         beats=(
             ScenarioBeat(2, "preset", "fed_rate_hike", "ALL"),
             ScenarioBeat(28, "custom", "Core CPI prints well above consensus — yield curve inverts deeply", "TLT"),
             ScenarioBeat(54, "preset", "fed_rate_hike", "ALL"),
             ScenarioBeat(82, "custom", "Housing affordability plunges as borrowing costs hit 20-year high", "JPM"),
         ),
+        init_state={
+            "inflation_pct": 8.2,
+            "policy_rate_pct": 4.75,
+            "ten_year_yield_pct": 4.10,
+            "cb_regime": "INFLATION_HAWK",
+        },
     ),
     "false_rumor_bank_run": ScenarioDef(
         id="false_rumor_bank_run",
@@ -205,6 +245,7 @@ SCENARIOS: dict[str, ScenarioDef] = {
             ScenarioBeat(22, "preset", "bank_crisis", "JPM"),
             ScenarioBeat(50, "preset", "fed_cut_qe", "ALL"),
         ),
+        init_state={"bank_conf_delta": 6.0, "bank_uninsured_share": 0.62, "retail_panic": 1.4},
     ),
     "deflationary_spiral": ScenarioDef(
         id="deflationary_spiral",
@@ -231,7 +272,7 @@ SCENARIOS: dict[str, ScenarioDef] = {
 
 def list_scenarios() -> list[dict]:
     return [
-        {"id": s.id, "title": s.title, "subtitle": s.subtitle, "beats": len(s.beats)}
+        {"id": s.id, "title": s.title, "subtitle": s.subtitle, "beats": len(s.beats), "has_init": bool(s.init_state)}
         for s in SCENARIOS.values()
     ]
 

@@ -9,6 +9,7 @@ from collections import deque
 from dataclasses import dataclass, field
 from typing import Optional
 
+from .. import __version__
 from ..agents.market_maker import MarketMakerAgent
 from ..agents.rule_agents import (
     FundamentalValueAgent,
@@ -36,6 +37,7 @@ from .multiverse import MultiverseManager
 from .options import build_term_chains
 from .order_book import LimitOrderBook
 from .replay import ReplayRecorder
+from .valuation import compute_dcf_price
 
 
 @dataclass
@@ -50,6 +52,7 @@ class AssetState:
     mm_pull_remaining: int = 0
     halt_remaining: int = 0
     halt_cooldown: int = 0
+    halted_permanent: bool = False
     borrow_bps_per_tick: float = 0.012
     mm_agents: list[MarketMakerAgent] = field(default_factory=list)
     rule_agents: list = field(default_factory=list)
@@ -108,6 +111,8 @@ class MarketSimulation:
             "Hedge / Value": 1.0, "Quant Mom": 1.0, "Short Fund": 1.0, "Retail Crowd": 1.0,
         }
         self.recorded_llm_decisions: deque[dict] = deque(maxlen=120)
+        self._latest_news_trust: dict[str, float] = {}
+        self._dcf_anchor_mult: dict[str, float] = {}
 
         self.assets: dict[str, AssetState] = {}
         self.tape: deque[Fill] = deque(maxlen=180)
@@ -131,12 +136,13 @@ class MarketSimulation:
             self.assets[spec.symbol] = AssetState(spec=spec, book=book, metrics=metrics, fair_value_ticks=p_ticks, open_price_ticks=p_ticks)
 
         self._init_accounts_and_agents(init_marks_cents)
+        self._init_dcf_anchors()
         self._seed_all_books()
         self._refresh_options_and_vix()
         self._record_equity_point()
         self.recorder.record(0, self.vix, {s: ticks_to_price(st.book.last_trade_ticks, st.spec.tick_cents) for s, st in self.assets.items()}, 0, 0)
 
-        self._add_event("SYSTEM", "ALL", f"MarketSim v4 live (seed={self.seed}): 10 books, VPIN MMs, IndexArb, 3-exp options, closing auctions, {len(self.ledger.accounts)} agents.", "info")
+        self._add_event("SYSTEM", "ALL", f"MarketSim v{__version__} live (seed={self.seed}): 10 books, SFC ledger, public DCF, VPIN MMs, IndexArb, {len(self.ledger.accounts)} agents.", "info")
         self._add_post(
             "wire_desk", "Market Wire", "Exchange Feed", "@wiredesk",
             "Opening Cross across SPY, NVDA, AAPL, TSLA, JPM, LMT, GOLD, OIL, TLT & BTC. Historical calibration active (SVB, VW, Abqaiq, Micron, GME).",
@@ -255,6 +261,37 @@ class MarketSimulation:
                     break
         return post
 
+    def _init_dcf_anchors(self) -> None:
+        """Calibrate market-implied DCF baseline at t=0 so public DCF matches opening price
+        and responds smoothly to subsequent earnings releases, yield changes, and credit spreads."""
+        for sym, rep in self.economy.public_reports.items():
+            st = self.assets.get(sym)
+            if not st:
+                continue
+            open_px = ticks_to_price(st.open_price_ticks, st.spec.tick_cents)
+            raw0 = compute_dcf_price(rep, self.economy.ten_year_yield_pct, self.economy.credit_spread_bps, fallback_price=open_px)
+            self._dcf_anchor_mult[sym] = open_px / max(raw0, 0.5)
+
+    def _public_dcf_ticks(self, sym: str) -> Optional[float]:
+        rep = self.economy.public_reports.get(sym)
+        st = self.assets.get(sym)
+        if rep is None or st is None:
+            return None
+        if rep.bankrupt:
+            return float(price_to_ticks(0.01, st.spec.tick_cents))
+        open_px = ticks_to_price(st.open_price_ticks, st.spec.tick_cents)
+        raw = compute_dcf_price(rep, self.economy.ten_year_yield_pct, self.economy.credit_spread_bps, fallback_price=open_px)
+        cal_px = max(0.50, raw * self._dcf_anchor_mult.get(sym, 1.0))
+        return float(price_to_ticks(cal_px, st.spec.tick_cents))
+
+    def _journal_fill(self, f: Fill) -> None:
+        """Mirror an exchange fill into the SFC double-entry AccountingJournal (0.0c global sum)."""
+        buyer_id = f.taker_id if f.aggressor_side == Side.BUY else f.maker_id
+        seller_id = f.maker_id if f.aggressor_side == Side.BUY else f.taker_id
+        notional_cents = int(round(f.qty * f.price_ticks * f.tick_cents))
+        fee_cents = int(round(notional_cents * (self.ledger.fee_bps / 10000.0)))
+        self.economy.journal.record_trade_settlement(f.tick, buyer_id, seller_id, notional_cents, fee_cents)
+
     def enqueue_llm_decision(self, decision: PersonaDecision) -> None:
         p = decision.persona
         self._add_post(
@@ -263,6 +300,20 @@ class MarketSimulation:
             confidence=decision.confidence, model_used=decision.model_used,
             reply_to_handle=decision.reply_to_handle, reply_to_id=decision.reply_to_id,
         )
+        self.recorded_llm_decisions.append({
+            "tick": self.tick,
+            "agent_id": p.agent_id,
+            "symbol": decision.symbol,
+            "stance": decision.stance,
+            "source": decision.source,
+            "confidence": decision.confidence,
+            "action_summary": decision.action_summary,
+            "model_used": decision.model_used,
+            "orders": [
+                {"side": r.side.value, "qty": r.qty, "symbol": r.symbol, "type": r.order_type.value, "tag": r.tag}
+                for r in (decision.orders or [])
+            ],
+        })
         if decision.orders or decision.option_trade:
             self._pending_llm_orders.append((p, decision.orders, decision.option_trade, decision.thought))
 
@@ -270,10 +321,46 @@ class MarketSimulation:
         sc = SCENARIOS.get(scenario_id)
         if not sc:
             return None
+        init = sc.init_state or {}
+        if init:
+            for pk in ("short_leverage", "retail_panic", "mm_fear"):
+                if pk in init:
+                    self.params[pk] = float(init[pk])
+            if "policy_rate_pct" in init:
+                self.economy.cb.policy_rate_pct = float(init["policy_rate_pct"])
+            if "cb_regime" in init:
+                self.economy.cb.regime = str(init["cb_regime"])
+            if "ten_year_yield_pct" in init:
+                self.economy.ten_year_yield_pct = float(init["ten_year_yield_pct"])
+            if "inflation_pct" in init:
+                self.economy.inflation_pct = float(init["inflation_pct"])
+            if "gdp_growth_pct" in init:
+                self.economy.gdp_growth_pct = float(init["gdp_growth_pct"])
+            if "unemployment_pct" in init:
+                self.economy.unemployment_pct = float(init["unemployment_pct"])
+            if "spending_idx" in init:
+                self.economy.gov.spending_idx = float(init["spending_idx"])
+            for b in self.economy.banks:
+                if "bank_duration_mult" in init:
+                    b.bond_duration_yrs = round(b.bond_duration_yrs * float(init["bank_duration_mult"]), 2)
+                if "bank_uninsured_share" in init:
+                    b.uninsured_share = float(init["bank_uninsured_share"])
+                if "bank_equity_mult" in init:
+                    b.equity_m = max(1000.0, b.equity_m * float(init["bank_equity_mult"]))
+                if "bank_default_delta" in init:
+                    b.default_rate_pct = max(0.5, b.default_rate_pct + float(init["bank_default_delta"]))
+                if "bank_conf_delta" in init:
+                    b.confidence = max(10.0, min(95.0, b.confidence + float(init["bank_conf_delta"])))
+            if "corp_debt_mult" in init:
+                dm = float(init["corp_debt_mult"])
+                for c in self.economy.companies.values():
+                    c.debt_m = round(c.debt_m * dm, 1)
+                    c.update_rating()
         self._scenario_queue = [(self.tick + b.delay_ticks, b.kind, b.payload, b.target) for b in sc.beats]
         self.active_scenario = sc.title
-        self._add_event("SCENARIO", "ALL", f"Multi-act scenario launched: {sc.title} ({len(sc.beats)} beats).", "warn")
-        return {"id": sc.id, "title": sc.title, "beats": len(sc.beats)}
+        note = " (balance-sheet preset applied)" if init else ""
+        self._add_event("SCENARIO", "ALL", f"Multi-act scenario launched: {sc.title} ({len(sc.beats)} beats){note}.", "warn")
+        return {"id": sc.id, "title": sc.title, "beats": len(sc.beats), "initialized": bool(init)}
 
     def inject_preset(self, code: str, target_symbol: Optional[str] = None, source_tag: str = "preset") -> Optional[dict]:
         if code not in DISRUPTION_PRESETS:
@@ -391,6 +478,7 @@ class MarketSimulation:
         resting, fills = st.book.submit(req, self.tick)
         for f in fills:
             self.ledger.apply_fill(f)
+            self._journal_fill(f)
             self.tape.appendleft(f)
             if account_id == "operator":
                 self.operator_trades.appendleft({"tick": self.tick, "symbol": sym, "action": act, "qty": f.qty, "price": ticks_to_price(f.price_ticks, st.spec.tick_cents), "kind": otype.value})
@@ -469,6 +557,12 @@ class MarketSimulation:
         clk = session_clock(self.tick)
         params = dict(self.params)
         params[f"_vpin_{sym}"] = st.book.vpin()
+        for sp, w in self.strategy_weights.items():
+            params[f"_strat_w_{sp}"] = w
+        params["_news_trust_mult"] = self._latest_news_trust.get(sym, 1.0)
+        dcf_t = self._public_dcf_ticks(sym)
+        if dcf_t is not None:
+            params[f"_public_dcf_ticks_{sym}"] = dcf_t
         return MarketView(
             tick=self.tick, symbol=sym, tick_cents=st.spec.tick_cents,
             last_price_ticks=st.book.last_trade_ticks, open_price_ticks=st.open_price_ticks,
@@ -496,6 +590,7 @@ class MarketSimulation:
         _, fills = st.book.submit(req, self.tick)
         for f in fills:
             self.ledger.apply_fill(f)
+            self._journal_fill(f)
             self._hasher.update(f"{f.tick}:{f.symbol}:{f.price_ticks}:{f.qty}:{f.aggressor_side.value}".encode())
         return fills
 
@@ -626,6 +721,8 @@ class MarketSimulation:
             self.dte_elapsed_days += 1
             marks_pre = self._marks_cents()
             for sym, st in self.assets.items():
+                if st.halted_permanent:
+                    continue
                 lot = max(1, st.spec.lot_size)
                 bias = int(round(st.sentiment * lot * 1.5))
                 buy_q = max(lot, int(round(lot * 2 + max(0, bias))))
@@ -642,6 +739,7 @@ class MarketSimulation:
                     tot_q = 0
                     for f in auc_fills:
                         self.ledger.apply_fill(f)
+                        self._journal_fill(f)
                         self.tape.appendleft(f)
                         self._hasher.update(f"MOC:{f.tick}:{f.symbol}:{f.price_ticks}:{f.qty}:{f.maker_id}:{f.taker_id}".encode())
                         tot_q += f.qty
@@ -741,6 +839,8 @@ class MarketSimulation:
 
         # 6) Market makers + conditional triggers (STOP/TRAILING_STOP)
         for sym, st in self.assets.items():
+            if st.halted_permanent:
+                continue
             if st.halt_remaining > 0:
                 st.halt_remaining -= 1
                 if st.halt_remaining == 0:
@@ -768,7 +868,7 @@ class MarketSimulation:
             spec, reqs, opt_t, thought = self._pending_llm_orders.popleft()
             for req in reqs:
                 st = self.assets.get(req.symbol)
-                if not st or st.halt_remaining > 0:
+                if not st or st.halted_permanent or st.halt_remaining > 0:
                     continue
                 fs = self._submit_checked(req, marks_cents)
                 fills_by_sym[req.symbol].extend(fs); new_tick_fills.extend(fs)
@@ -788,7 +888,7 @@ class MarketSimulation:
         if self.whale.has_pending():
             for req in self.whale.pop_orders(self.rng):
                 st = self.assets.get(req.symbol)
-                if st and st.halt_remaining == 0:
+                if st and not st.halted_permanent and st.halt_remaining == 0:
                     fs = self._submit_checked(req, marks_cents)
                     fills_by_sym[req.symbol].extend(fs); new_tick_fills.extend(fs)
 
@@ -797,7 +897,7 @@ class MarketSimulation:
         self.rng.shuffle(all_sym_order)
         for sym in all_sym_order:
             st = self.assets[sym]
-            if st.halt_remaining > 0:
+            if st.halted_permanent or st.halt_remaining > 0:
                 continue
             view = self.build_view(sym)
             agents = list(st.rule_agents)
@@ -834,11 +934,34 @@ class MarketSimulation:
         spy_st = self.assets["SPY"]
         oil_chg_pct = ((oil_st.book.last_trade_ticks / max(oil_st.open_price_ticks, 1)) - 1.0) * 100.0
         spy_chg_pct = ((spy_st.book.last_trade_ticks / max(spy_st.open_price_ticks, 1)) - 1.0) * 100.0
-        econ_events = self.economy.step(self.tick, self._marks_dollars(), self.vix, oil_chg_pct, spy_chg_pct)
+        econ_events, lob_actions = self.economy.step(self.tick, self._marks_dollars(), self.vix, oil_chg_pct, spy_chg_pct)
         for ee in econ_events:
             self._add_event(ee["kind"], ee["symbol"], ee["message"], ee["severity"])
+        for act in lob_actions:
+            asym = act.get("symbol", "")
+            aside = act.get("side", "")
+            aqty = int(act.get("qty", 0))
+            st_a = self.assets.get(asym)
+            if not st_a:
+                continue
+            if aside == "HALT_DELIST":
+                st_a.halted_permanent = True
+                st_a.halt_remaining = 999999
+                st_a.book.clear_all()
+                st_a.metrics.add_marker(self.tick, asym, "HALT", "DELIST", "#ef4444")
+                self._add_event("BANKRUPTCY", asym, f"{asym} trading permanently halted & resting book cleared.", "danger")
+            elif aside in {"BUY", "SELL"} and aqty > 0 and not st_a.halted_permanent:
+                s_enum = Side.BUY if aside == "BUY" else Side.SELL
+                self.whale.queue_sweep(asym, s_enum, aqty, slice_size=max(1, aqty // 2))
+                self._add_event(str(act.get("tag", "MACRO_FLOW")), asym, f"Closed-loop {act.get('tag', 'FLOW')}: {aside} {aqty} {asym} queued on LOB.", "warn" if aside == "SELL" else "bull")
+        for sym_k in list(self._latest_news_trust):
+            self._latest_news_trust[sym_k] = 0.90 * self._latest_news_trust[sym_k] + 0.10 * 1.0
         for art in self.economy.pop_due_articles(self.tick):
-            self._add_post(art["outlet"].lower().replace(" ", "_"), art["outlet"], f"{art['style']} ({int(art['reliability']*100)}% rel)", art["handle"], f"{art['title']} — {art['body']}", "NEWS", "rumor" if art["style"] == "rumor" else "wire", art["symbol"])
+            rel = float(art.get("reliability", 0.7))
+            art_sym = art["symbol"]
+            if art_sym in self.assets:
+                self._latest_news_trust[art_sym] = round(0.4 + 0.9 * rel, 3)
+            self._add_post(art["outlet"].lower().replace(" ", "_"), art["outlet"], f"{art['style']} ({int(rel*100)}% rel)", art["handle"], f"{art['title']} — {art['body']}", "NEWS", "rumor" if art["style"] == "rumor" else "wire", art_sym)
         if self.tick % 20 == 0:
             marks_tmp = self._marks_cents()
             for r in self.ledger.species_leaderboard(marks_tmp, self._option_marks):
@@ -917,7 +1040,8 @@ class MarketSimulation:
                 "kurtosis": round(st.metrics.excess_kurtosis(), 2),
                 "sentiment": round(st.sentiment, 2),
                 "regime": st.metrics.detect_regime(st.halt_remaining > 0, recent_liqs),
-                "halted": st.halt_remaining > 0,
+                "halted": st.halt_remaining > 0 or st.halted_permanent,
+                "delisted": st.halted_permanent,
                 "spark": spark,
             }
         return out
@@ -927,7 +1051,7 @@ class MarketSimulation:
 
     def export_replay(self) -> dict:
         return {
-            "version": "0.4.0", "seed": self.seed, "tick": self.tick, "clock": session_clock(self.tick),
+            "version": __version__, "seed": self.seed, "tick": self.tick, "clock": session_clock(self.tick),
             "vix": self.vix, "tape_hash": self.tape_hash(), "tickers": self.ticker_summaries(),
             "frames": list(self.recorder.frames), "earnings": list(self.earnings_log),
             "correlation": correlation_matrix(SYMBOLS, {s: list(self.assets[s].metrics.returns) for s in SYMBOLS}),
@@ -981,7 +1105,7 @@ class MarketSimulation:
 
         active_replay = self.historical_replays.get(sym)
         return {
-            "version": "0.5.0", "tick": self.tick, "clock": session_clock(self.tick),
+            "version": __version__, "tick": self.tick, "clock": session_clock(self.tick),
             "calendar": upcoming_calendar(self.tick, limit=4), "scenarios": list_scenarios(),
             "active_scenario": self.active_scenario, "seed": self.seed, "running": running,
             "speed": speed, "vix": self.vix, "bull_consensus_pct": bull_pct,
@@ -1026,6 +1150,10 @@ class MarketSimulation:
             "presets": DisruptionEngine.list_presets(),
             "economy": self.economy.to_dict(self.vix, mkt_cap_m, avg_spread, herd_idx, short_int_pct),
             "strategy_weights": dict(self.strategy_weights),
+            "recorded_llm_count": len(self.recorded_llm_decisions),
+            "delisted": [s for s, st_d in self.assets.items() if st_d.halted_permanent],
+            "sfc_balanced": self.economy.journal.is_balanced(),
+            "sfc_sum_cents": self.economy.journal.global_sum_cents(),
             "multiverse": {
                 "checkpoints": self.multiverse.list_checkpoints(),
                 "last_timelines": self.multiverse.last_timelines,
@@ -1059,6 +1187,9 @@ class MarketSimulation:
             "vix": self.vix, "bull_consensus_pct": int(round((bulls / max(1, bulls + bears)) * 100)),
             "selected": sym, "selected_dte": dte, "selected_tf": tf,
             "tape_hash": self.tape_hash(),
+            "sfc_balanced": self.economy.journal.is_balanced(),
+            "sfc_sum_cents": self.economy.journal.global_sum_cents(),
+            "delisted": [s for s, st_d in self.assets.items() if st_d.halted_permanent],
             "total_liquidations": sum(a.liquidations_count for a in self.ledger.accounts.values()),
             "historical": self._historical_status(sym),
             "tickers": slim_tickers,
