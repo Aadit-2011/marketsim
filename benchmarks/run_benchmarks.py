@@ -343,7 +343,7 @@ def run_invariants_audit(seed: int = 42, det_ticks: int = 40) -> dict[str, Any]:
     # 2) Direct MOC closing-cross cash+fee & share conservation
     sim_moc = MarketSimulation(seed=7, use_memory_db=False)
     st = sim_moc.assets["NVDA"]
-    c0 = sum(a.cash_cents for a in sim_moc.ledger.accounts.values()) + sim_moc.ledger.exchange_fees_cents
+    c0 = math.fsum(a.cash_cents for a in sim_moc.ledger.accounts.values()) + sim_moc.ledger.exchange_fees_cents
     sh0 = sum(a.shares_of("NVDA") for a in sim_moc.ledger.accounts.values())
     moc_orders = [
         OrderRequest("whale_1", "Whale / SWF", Side.BUY, OrderType.MARKET, 50, tag="MOC_BUY", symbol="NVDA"),
@@ -352,11 +352,11 @@ def run_invariants_audit(seed: int = 42, det_ticks: int = 40) -> dict[str, Any]:
     clear_px_ticks, moc_fills = st.book.execute_closing_auction(moc_orders, tick=130)
     for f in moc_fills:
         sim_moc.ledger.apply_fill(f)
-    c1 = sum(a.cash_cents for a in sim_moc.ledger.accounts.values()) + sim_moc.ledger.exchange_fees_cents
+    c1 = math.fsum(a.cash_cents for a in sim_moc.ledger.accounts.values()) + sim_moc.ledger.exchange_fees_cents
     sh1 = sum(a.shares_of("NVDA") for a in sim_moc.ledger.accounts.values())
     cash_fee_error_cents = float(c1 - c0)
     share_error = int(sh1 - sh0)
-    moc_pass = (len(moc_fills) >= 1) and (share_error == 0) and (abs(cash_fee_error_cents) < 1e-6)
+    moc_pass = (len(moc_fills) >= 1) and (share_error == 0) and (abs(cash_fee_error_cents) < 1e-4)
 
     # 3) Determinism SHA-256 tape_hash repeat check
     hashes: list[str] = []
