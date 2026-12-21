@@ -352,5 +352,94 @@ window.MSCharts = (() => {
     el.innerHTML = html;
   }
 
-  return { fmtPx, sparkSvg, setColorblind, drawCandles, drawDepth, drawSmileGex, drawEquityCurves, drawHistogram, renderCorrTable };
+  function drawMacroChart(canvas, history) {
+    if (!canvas || !history || history.length < 2) return;
+    const p = prep(canvas); if (!p) return;
+    const { ctx, W: w, H: h } = p;
+    const padL = 42, padR = 14, padT = 18, padB = 18;
+    const cw = w - padL - padR, ch = h - padT - padB;
+    const series = [
+      { key: "gdp_growth", lbl: "GDP%", col: "#22c55e" },
+      { key: "inflation", lbl: "CPI%", col: "#f59e0b" },
+      { key: "unemployment", lbl: "Unemp%", col: "#38bdf8" },
+      { key: "policy_rate", lbl: "Rate%", col: "#a78bfa" },
+    ];
+    const all = history.flatMap((r) => series.map((s) => Number(r[s.key] ?? 0)));
+    const minV = Math.min(0, ...all), maxV = Math.max(6, ...all), range = Math.max(1, maxV - minV);
+    const xAt = (i) => padL + (i / Math.max(1, history.length - 1)) * cw;
+    const yAt = (v) => padT + ((maxV - v) / range) * ch;
+    ctx.strokeStyle = "rgba(148,163,184,.12)"; ctx.lineWidth = 1; ctx.font = "9px ui-monospace, Consolas, monospace"; ctx.fillStyle = "#8b9bb0";
+    for (let g = 0; g <= 4; g++) {
+      const val = minV + (g / 4) * range, y = yAt(val);
+      ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(w - padR, y); ctx.stroke();
+      ctx.fillText(val.toFixed(1) + "%", 4, y + 3);
+    }
+    series.forEach((s, si) => {
+      ctx.strokeStyle = s.col; ctx.lineWidth = 1.75; ctx.beginPath();
+      history.forEach((r, i) => {
+        const x = xAt(i), y = yAt(Number(r[s.key] ?? 0));
+        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      });
+      ctx.stroke();
+      ctx.fillStyle = s.col;
+      ctx.fillText(`${s.lbl} ${Number(history[history.length - 1][s.key] ?? 0).toFixed(1)}%`, padL + si * 94, 11);
+    });
+  }
+
+  function drawTimelines(canvas, tl) {
+    if (!canvas || !tl?.branches?.length) return;
+    const p = prep(canvas); if (!p) return;
+    const { ctx, W: w, H: h } = p;
+    const padL = 46, padR = 14, padT = 18, padB = 18;
+    const cw = w - padL - padR, ch = h - padT - padB;
+    const cols = ["#94a3b8", "#22c55e", "#38bdf8", "#ef4444"];
+    const all = tl.branches.flatMap((b) => b.series.map((pt) => pt.spy_pct));
+    const minV = Math.min(-2, ...all), maxV = Math.max(2, ...all), range = Math.max(1, maxV - minV);
+    const yAt = (v) => padT + ((maxV - v) / range) * ch;
+    ctx.strokeStyle = "rgba(148,163,184,.14)"; ctx.font = "9px ui-monospace, Consolas, monospace"; ctx.fillStyle = "#8b9bb0";
+    for (let g = 0; g <= 4; g++) {
+      const val = minV + (g / 4) * range, y = yAt(val);
+      ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(w - padR, y); ctx.stroke();
+      ctx.fillText((val >= 0 ? "+" : "") + val.toFixed(1) + "%", 4, y + 3);
+    }
+    tl.branches.forEach((b, bi) => {
+      const col = cols[bi % cols.length];
+      ctx.strokeStyle = col; ctx.lineWidth = 2; ctx.beginPath();
+      b.series.forEach((pt, i) => {
+        const x = padL + (i / Math.max(1, b.series.length - 1)) * cw, y = yAt(pt.spy_pct);
+        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      });
+      ctx.stroke();
+      ctx.fillStyle = col;
+      ctx.fillText(`${b.label.split(" ")[0]} ${b.spy_pct >= 0 ? "+" : ""}${b.spy_pct.toFixed(1)}%`, padL + bi * 120, 11);
+    });
+  }
+
+  function drawButterfly(canvas, bf) {
+    if (!canvas || !bf?.curve?.length) return;
+    const p = prep(canvas); if (!p) return;
+    const { ctx, W: w, H: h } = p;
+    const padL = 50, padR = 14, padT = 18, padB = 18;
+    const cw = w - padL - padR, ch = h - padT - padB;
+    const all = bf.curve.flatMap((c) => [c.nvda_diff_bps, c.spy_diff_bps]);
+    const maxAbs = Math.max(10, ...all.map((x) => Math.abs(x)));
+    const yAt = (v) => padT + ((maxAbs - v) / (2 * maxAbs)) * ch;
+    ctx.strokeStyle = "rgba(148,163,184,.25)"; ctx.beginPath(); ctx.moveTo(padL, yAt(0)); ctx.lineTo(w - padR, yAt(0)); ctx.stroke();
+    ctx.font = "9px ui-monospace, Consolas, monospace"; ctx.fillStyle = "#8b9bb0";
+    ctx.fillText(`+${maxAbs.toFixed(0)}bp`, 4, padT + 6);
+    ctx.fillText("0bp", 16, yAt(0) + 3);
+    ctx.fillText(`-${maxAbs.toFixed(0)}bp`, 4, h - padB);
+    [["nvda_diff_bps", "NVDA Δbps", "#f59e0b"], ["spy_diff_bps", "SPY Δbps", "#38bdf8"]].forEach(([k, lbl, col], idx) => {
+      ctx.strokeStyle = col; ctx.lineWidth = 2; ctx.beginPath();
+      bf.curve.forEach((pt, i) => {
+        const x = padL + (i / Math.max(1, bf.curve.length - 1)) * cw, y = yAt(pt[k]);
+        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      });
+      ctx.stroke();
+      ctx.fillStyle = col;
+      ctx.fillText(`${lbl}: ${bf.curve[bf.curve.length - 1][k]}`, padL + idx * 140, 11);
+    });
+  }
+
+  return { fmtPx, sparkSvg, setColorblind, drawCandles, drawDepth, drawSmileGex, drawEquityCurves, drawHistogram, renderCorrTable, drawMacroChart, drawTimelines, drawButterfly };
 })();

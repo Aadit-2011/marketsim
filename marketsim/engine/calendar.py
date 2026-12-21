@@ -120,6 +120,112 @@ SCENARIOS: dict[str, ScenarioDef] = {
             ScenarioBeat(78, "preset", "fed_cut_qe", "ALL"),
         ),
     ),
+    "crash_1929": ScenarioDef(
+        id="crash_1929",
+        title="1929 Leverage & Bank Bust",
+        subtitle="Margin euphoria → liquidity freeze → forced liquidation cascade → bank failures.",
+        beats=(
+            ScenarioBeat(2, "preset", "short_squeeze", "SPY"),
+            ScenarioBeat(18, "preset", "flash_crash", "SPY"),
+            ScenarioBeat(40, "preset", "bank_crisis", "JPM"),
+            ScenarioBeat(68, "preset", "liquidity_vacuum", "ALL"),
+        ),
+    ),
+    "oil_1970s": ScenarioDef(
+        id="oil_1970s",
+        title="1970s Oil Stagflation",
+        subtitle="Energy embargo → crude surges → persistent inflation → aggressive rate hikes.",
+        beats=(
+            ScenarioBeat(2, "preset", "war_hormuz", "OIL"),
+            ScenarioBeat(24, "custom", "OPEC cuts output 25% — crude shortages spread across manufacturing", "OIL"),
+            ScenarioBeat(48, "preset", "fed_rate_hike", "ALL"),
+            ScenarioBeat(76, "preset", "fed_rate_hike", "ALL"),
+        ),
+    ),
+    "black_monday_1987": ScenarioDef(
+        id="black_monday_1987",
+        title="1987 Automated Flash Crash",
+        subtitle="Mechanical selling feedback → market makers pull quotes → sharp circuit-breaker cascade.",
+        beats=(
+            ScenarioBeat(2, "preset", "liquidity_vacuum", "SPY"),
+            ScenarioBeat(16, "preset", "flash_crash", "SPY"),
+            ScenarioBeat(42, "preset", "fed_cut_qe", "ALL"),
+        ),
+    ),
+    "dotcom_2000": ScenarioDef(
+        id="dotcom_2000",
+        title="2000 Dot-Com Unwind",
+        subtitle="Tech euphoria peaks → earnings miss → capital drains from high-beta tech into bonds & gold.",
+        beats=(
+            ScenarioBeat(2, "preset", "short_squeeze", "NVDA"),
+            ScenarioBeat(22, "preset", "earnings_beat_weak_guide", "NVDA"),
+            ScenarioBeat(48, "custom", "Tech startups fail to refinance — AI/chip capex orders slashed", "NVDA"),
+            ScenarioBeat(74, "preset", "gold_rush", "GOLD"),
+        ),
+    ),
+    "gfc_2008": ScenarioDef(
+        id="gfc_2008",
+        title="2008 Credit & Contagion",
+        subtitle="Loan defaults spike → bank runs → global liquidity crunch → emergency central-bank bailout.",
+        beats=(
+            ScenarioBeat(2, "preset", "bank_crisis", "JPM"),
+            ScenarioBeat(22, "preset", "liquidity_vacuum", "ALL"),
+            ScenarioBeat(46, "preset", "flash_crash", "SPY"),
+            ScenarioBeat(74, "preset", "fed_cut_qe", "ALL"),
+        ),
+    ),
+    "pandemic_2020": ScenarioDef(
+        id="pandemic_2020",
+        title="2020 Supply-Demand Freeze",
+        subtitle="Sudden shutdown → equities dump & oil collapses → historic QE & liquidity flood.",
+        beats=(
+            ScenarioBeat(2, "preset", "flash_crash", "ALL"),
+            ScenarioBeat(20, "preset", "liquidity_vacuum", "AAPL"),
+            ScenarioBeat(44, "preset", "fed_cut_qe", "ALL"),
+            ScenarioBeat(70, "preset", "gold_rush", "GOLD"),
+        ),
+    ),
+    "inflation_2022": ScenarioDef(
+        id="inflation_2022",
+        title="2022 Inflation Tightening",
+        subtitle="Hot CPI → repeated rate hikes → bonds & high-duration tech sell off together.",
+        beats=(
+            ScenarioBeat(2, "preset", "fed_rate_hike", "ALL"),
+            ScenarioBeat(28, "custom", "Core CPI prints well above consensus — yield curve inverts deeply", "TLT"),
+            ScenarioBeat(54, "preset", "fed_rate_hike", "ALL"),
+            ScenarioBeat(82, "custom", "Housing affordability plunges as borrowing costs hit 20-year high", "JPM"),
+        ),
+    ),
+    "false_rumor_bank_run": ScenarioDef(
+        id="false_rumor_bank_run",
+        title="False Rumor Bank Run",
+        subtitle="Unverified insolvency rumor hits healthy banks — test whether fear creates real failure.",
+        beats=(
+            ScenarioBeat(2, "custom", "UNVERIFIED RUMOR: First National Bank allegedly facing emergency deposit freeze", "JPM"),
+            ScenarioBeat(22, "preset", "bank_crisis", "JPM"),
+            ScenarioBeat(50, "preset", "fed_cut_qe", "ALL"),
+        ),
+    ),
+    "deflationary_spiral": ScenarioDef(
+        id="deflationary_spiral",
+        title="Deflationary Demand Spiral",
+        subtitle="Weak spending → falling prices → debt burden rises → layoffs deepen the slump.",
+        beats=(
+            ScenarioBeat(2, "custom", "Consumer spending stalls sharply as household savings drain", "AAPL"),
+            ScenarioBeat(28, "preset", "earnings_beat_weak_guide", "TSLA"),
+            ScenarioBeat(54, "preset", "fed_cut_qe", "ALL"),
+        ),
+    ),
+    "ai_productivity_boom": ScenarioDef(
+        id="ai_productivity_boom",
+        title="AI Productivity Boom",
+        subtitle="Breakthrough lowers costs → tech capex rips → disinflationary growth lifts markets.",
+        beats=(
+            ScenarioBeat(2, "preset", "buyback_program", "NVDA"),
+            ScenarioBeat(26, "custom", "Breakthrough automation doubles semiconductor yield and cuts energy cost", "NVDA"),
+            ScenarioBeat(56, "preset", "short_squeeze", "NVDA"),
+        ),
+    ),
 }
 
 

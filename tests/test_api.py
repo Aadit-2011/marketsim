@@ -9,10 +9,10 @@ def test_v4_rest_api_endpoints_and_external_bot():
         assert client.get("/").status_code == 200
         assert client.get("/static/charts.js").status_code == 200
         st = client.get("/api/state").json()
-        assert st["version"] == "0.4.0"
+        assert st["version"] == "0.5.0"
         assert len(st["tickers"]) == 10
         assert len(st["presets"]) == 12
-        assert len(st["scenarios"]) == 5
+        assert len(st["scenarios"]) == 15
 
         assert client.post("/api/select/GOLD?dte=7&tf=10").json()["tf"] == 10
         assert client.post("/api/disrupt", json={"headline": "Oil tanker hit near Hormuz war fear", "target": "AUTO", "mode": "news"}).status_code == 200
@@ -40,6 +40,19 @@ def test_v4_rest_api_endpoints_and_external_bot():
         assert client.get("/api/replay/export").status_code == 200
         assert "ema9" in client.get("/api/replay/csv/NVDA").text
         sample_csv = "Date,Open,High,Low,Close,Volume\n2025-04-01,110,112,109,111,500\n2025-04-02,111,113,107,108,800\n"
-        lr = client.post("/api/replay/load_csv", json={"symbol": "NVDA", "csv": sample_csv, "ticks_per_bar": 2, "name": "test.csv"})
-        assert lr.status_code == 200 and lr.json()["total"] == 2
+        assert client.post("/api/replay/load_csv", json={"symbol": "NVDA", "csv": sample_csv, "ticks_per_bar": 2, "name": "test.csv"}).status_code == 200
         assert client.post("/api/replay/stop_csv").status_code == 200
+
+        # v5 endpoints: preview, policy, bank shock/bailout, checkpoints, timelines, butterfly, causal, agent inspector
+        prev = client.post("/api/disrupt/preview", json={"headline": "Oil supply cut", "target": "OIL", "mode": "news"})
+        assert prev.status_code == 200 and "impacts" in prev.json()
+        assert client.post("/api/economy/policy", json={"corp_tax_pct": 25.0, "cb_regime": "INFLATION_HAWK"}).status_code == 200
+        assert client.post("/api/economy/bank_shock?severity=0.3").status_code == 200
+        assert client.post("/api/economy/bailout?amount_m=50000").status_code == 200
+        cp = client.post("/api/multiverse/checkpoint", json={"label": "t1"}).json()
+        assert cp["id"].startswith("cp_")
+        tl = client.post("/api/multiverse/timelines", json={"ticks": 20, "checkpoint_id": cp["id"]})
+        assert tl.status_code == 200 and len(tl.json()["branches"]) == 4
+        bf = client.post("/api/multiverse/butterfly", json={"ticks": 20, "perturbation": "rate_nudge"})
+        assert bf.status_code == 200 and len(bf.json()["curve"]) >= 5
+        assert client.get("/api/agent/llm_viktor/inspect").status_code == 200

@@ -19,18 +19,20 @@ from ..agents.rule_agents import (
     ShortSellerAgent,
     WhaleAgent,
 )
-from ..llm.personas import PERSONAS, PersonaSpec
+from ..llm.personas import PERSONAS, PersonaSpec, persona_traits
 from ..llm.scheduler import PersonaDecision
 from .analytics import correlation_matrix, stylized_facts
 from .assets import ASSETS, ASSET_MAP, SPY_BASKET, SYMBOLS, AssetSpec, price_to_ticks, ticks_to_price
 from .calendar import ECONOMIC_CALENDAR, SCENARIOS, TICKS_PER_DAY, list_scenarios, session_clock, upcoming_calendar
 from .disruptions import DISRUPTION_PRESETS, DisruptionEngine
 from .earnings import generate_earnings
+from .economy import MacroEconomy
 from .historical import HistoricalReplaySession, parse_ohlcv_csv
 from .ledger import Ledger
 from .memory_db import PersonaMemoryDB
 from .metrics import MarketMetrics
 from .models import DisruptionEvent, Fill, ForumPost, MarketView, OrderRequest, OrderType, Side, SimEvent
+from .multiverse import MultiverseManager
 from .options import build_term_chains
 from .order_book import LimitOrderBook
 from .replay import ReplayRecorder
@@ -100,6 +102,12 @@ class MarketSimulation:
         self.disruptions = DisruptionEngine()
         self.whale = WhaleAgent("whale_1", "Sovereign Whale")
         self.recorder = ReplayRecorder(max_frames=400)
+        self.economy = MacroEconomy()
+        self.multiverse = MultiverseManager()
+        self.strategy_weights: dict[str, float] = {
+            "Hedge / Value": 1.0, "Quant Mom": 1.0, "Short Fund": 1.0, "Retail Crowd": 1.0,
+        }
+        self.recorded_llm_decisions: deque[dict] = deque(maxlen=120)
 
         self.assets: dict[str, AssetState] = {}
         self.tape: deque[Fill] = deque(maxlen=180)
@@ -821,7 +829,23 @@ class MarketSimulation:
             st.metrics.add_marker(self.tick, req.symbol, "LIQ", f"LIQ {done}", "#c084fc")
             self._add_event("LIQUIDATION", req.symbol, f"MARGIN CALL: {acc.display_name} force-{req.side.value} {done} {req.symbol} @ ${ticks_to_price(st.book.last_trade_ticks, st.spec.tick_cents):.2f}!", "danger")
 
-        # 11) Update collars, metrics, halts, options, equity curves & replay
+        # 11) Update collars, metrics, halts, economy, newsroom & causal graph
+        oil_st = self.assets["OIL"]
+        spy_st = self.assets["SPY"]
+        oil_chg_pct = ((oil_st.book.last_trade_ticks / max(oil_st.open_price_ticks, 1)) - 1.0) * 100.0
+        spy_chg_pct = ((spy_st.book.last_trade_ticks / max(spy_st.open_price_ticks, 1)) - 1.0) * 100.0
+        econ_events = self.economy.step(self.tick, self._marks_dollars(), self.vix, oil_chg_pct, spy_chg_pct)
+        for ee in econ_events:
+            self._add_event(ee["kind"], ee["symbol"], ee["message"], ee["severity"])
+        for art in self.economy.pop_due_articles(self.tick):
+            self._add_post(art["outlet"].lower().replace(" ", "_"), art["outlet"], f"{art['style']} ({int(art['reliability']*100)}% rel)", art["handle"], f"{art['title']} — {art['body']}", "NEWS", "rumor" if art["style"] == "rumor" else "wire", art["symbol"])
+        if self.tick % 20 == 0:
+            marks_tmp = self._marks_cents()
+            for r in self.ledger.species_leaderboard(marks_tmp, self._option_marks):
+                sp = r["species"]
+                if sp in self.strategy_weights:
+                    delta = 0.04 if r["pnl_pct"] > 0.5 else (-0.04 if r["pnl_pct"] < -0.5 else 0.0)
+                    self.strategy_weights[sp] = round(max(0.5, min(1.6, self.strategy_weights[sp] + delta)), 2)
         for sym, st in self.assets.items():
             fs = fills_by_sym[sym]
             if pure_ai and sym not in replay_syms:
@@ -932,7 +956,13 @@ class MarketSimulation:
         for s_item in self.assets.values():
             op_open.extend(s_item.book.open_orders_for_agent("operator"))
         persona_rows = [
-            {**self.ledger.accounts[p.agent_id].to_summary(marks, self._option_marks), "handle": p.handle, "role": p.role, "tier": p.tier}
+            {
+                **self.ledger.accounts[p.agent_id].to_summary(marks, self._option_marks),
+                "handle": p.handle, "role": p.role, "tier": p.tier,
+                "traits": persona_traits(p),
+                "focus": list(p.focus_symbols),
+                "can_short": p.can_short,
+            }
             for p in PERSONAS
         ]
         persona_rows.sort(key=lambda r: r["pnl"], reverse=True)
@@ -942,9 +972,16 @@ class MarketSimulation:
         bears = sum(1 for fp in recent_p if fp.stance == "BEAR")
         bull_pct = int(round((bulls / max(1, bulls + bears)) * 100))
 
+        mkt_cap_m = sum(c.market_cap_m for c in self.economy.companies.values())
+        avg_spread = sum(t["spread_bps"] for t in summaries.values()) / max(1, len(summaries))
+        short_val = sum(abs(a.shares_of(s)) * self.assets[s].book.last_trade_ticks * self.assets[s].spec.tick_cents for a in self.ledger.accounts.values() for s in SYMBOLS if a.shares_of(s) < 0) / 100.0
+        tot_eq = sum(max(1.0, a.equity_cents(marks, self._option_marks) / 100.0) for a in self.ledger.accounts.values())
+        short_int_pct = min(99.0, (short_val / max(1.0, tot_eq)) * 100.0)
+        herd_idx = round(abs(bull_pct - 50) / 50.0, 2)
+
         active_replay = self.historical_replays.get(sym)
         return {
-            "version": "0.4.0", "tick": self.tick, "clock": session_clock(self.tick),
+            "version": "0.5.0", "tick": self.tick, "clock": session_clock(self.tick),
             "calendar": upcoming_calendar(self.tick, limit=4), "scenarios": list_scenarios(),
             "active_scenario": self.active_scenario, "seed": self.seed, "running": running,
             "speed": speed, "vix": self.vix, "bull_consensus_pct": bull_pct,
@@ -987,6 +1024,13 @@ class MarketSimulation:
             "operator": {**op_acc, "open_orders": op_open, "trades": list(self.operator_trades)[:25]},
             "params": dict(self.params),
             "presets": DisruptionEngine.list_presets(),
+            "economy": self.economy.to_dict(self.vix, mkt_cap_m, avg_spread, herd_idx, short_int_pct),
+            "strategy_weights": dict(self.strategy_weights),
+            "multiverse": {
+                "checkpoints": self.multiverse.list_checkpoints(),
+                "last_timelines": self.multiverse.last_timelines,
+                "last_butterfly": self.multiverse.last_butterfly,
+            },
             "llm": llm_status,
         }
 

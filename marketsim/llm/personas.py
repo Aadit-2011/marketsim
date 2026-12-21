@@ -171,3 +171,36 @@ PERSONAS: list[PersonaSpec] = [
         "You are a sarcastic junior quant noticing blown-up short funds, wide spreads, kurtosis spikes, and liquidity vacuums.",
     ),
 ]
+
+
+def persona_traits(spec: PersonaSpec) -> dict[str, int]:
+    """Deterministic psychological trait vector (0-100) for agent inspector & belief modeling."""
+    overrides: dict[str, dict[str, int]] = {
+        "llm_swf": {"risk_tolerance": 34, "greed": 26, "fear": 42, "patience": 94, "confidence": 78, "loss_aversion": 84, "herd_mentality": 18, "trust_in_banks": 76, "trust_in_news": 82},
+        "llm_fed": {"risk_tolerance": 22, "greed": 12, "fear": 38, "patience": 92, "confidence": 85, "loss_aversion": 72, "herd_mentality": 14, "trust_in_banks": 88, "trust_in_news": 74},
+        "llm_citadel": {"risk_tolerance": 78, "greed": 84, "fear": 30, "patience": 56, "confidence": 89, "loss_aversion": 64, "herd_mentality": 22, "trust_in_banks": 66, "trust_in_news": 58},
+        "llm_apex_pod": {"risk_tolerance": 66, "greed": 68, "fear": 36, "patience": 70, "confidence": 80, "loss_aversion": 66, "herd_mentality": 28, "trust_in_banks": 68, "trust_in_news": 72},
+        "llm_viktor": {"risk_tolerance": 82, "greed": 79, "fear": 20, "patience": 74, "confidence": 91, "loss_aversion": 48, "herd_mentality": 10, "trust_in_banks": 34, "trust_in_news": 40},
+        "llm_marcus": {"risk_tolerance": 86, "greed": 88, "fear": 22, "patience": 52, "confidence": 87, "loss_aversion": 44, "herd_mentality": 45, "trust_in_banks": 62, "trust_in_news": 65},
+        "llm_esg": {"risk_tolerance": 30, "greed": 28, "fear": 58, "patience": 88, "confidence": 72, "loss_aversion": 86, "herd_mentality": 48, "trust_in_banks": 64, "trust_in_news": 90},
+        "llm_chad": {"risk_tolerance": 96, "greed": 95, "fear": 18, "patience": 14, "confidence": 93, "loss_aversion": 22, "herd_mentality": 86, "trust_in_banks": 32, "trust_in_news": 54},
+        "llm_dave": {"risk_tolerance": 26, "greed": 46, "fear": 84, "patience": 42, "confidence": 34, "loss_aversion": 91, "herd_mentality": 78, "trust_in_banks": 70, "trust_in_news": 78},
+        "llm_goblin": {"risk_tolerance": 88, "greed": 78, "fear": 32, "patience": 22, "confidence": 84, "loss_aversion": 34, "herd_mentality": 74, "trust_in_banks": 28, "trust_in_news": 44},
+        "llm_arthur": {"risk_tolerance": 20, "greed": 18, "fear": 64, "patience": 96, "confidence": 66, "loss_aversion": 92, "herd_mentality": 30, "trust_in_banks": 80, "trust_in_news": 84},
+        "llm_satoshi": {"risk_tolerance": 90, "greed": 82, "fear": 26, "patience": 64, "confidence": 86, "loss_aversion": 38, "herd_mentality": 42, "trust_in_banks": 14, "trust_in_news": 36},
+    }
+    if spec.agent_id in overrides:
+        return dict(overrides[spec.agent_id])
+    base = 72 if spec.tier == "frontier" else (58 if spec.tier == "workhorse" else 48)
+    h = sum(ord(c) for c in spec.agent_id)
+    return {
+        "risk_tolerance": max(20, min(92, base + (h % 21) - 10)),
+        "greed": max(20, min(92, base - 4 + ((h * 3) % 27) - 12)),
+        "fear": max(15, min(88, 100 - base + ((h * 7) % 23) - 11)),
+        "patience": max(20, min(94, (80 if spec.tier != "fast" else 36) + ((h * 5) % 19) - 9)),
+        "confidence": max(30, min(92, base + 6 + ((h * 11) % 17) - 8)),
+        "loss_aversion": max(25, min(92, (74 if not spec.can_short else 52) + ((h * 13) % 19) - 9)),
+        "herd_mentality": max(12, min(88, (26 if spec.tier == "frontier" else (38 if spec.tier == "workhorse" else 74)) + ((h * 17) % 15) - 7)),
+        "trust_in_banks": max(20, min(88, 62 + ((h * 19) % 25) - 12)),
+        "trust_in_news": max(25, min(92, 66 + ((h * 23) % 23) - 11)),
+    }

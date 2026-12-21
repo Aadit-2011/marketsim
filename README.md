@@ -1,10 +1,10 @@
-# MarketSim v4
+# MarketSim v5
 
-Multi-asset limit-order-book simulator with 3-expiry Black-Scholes options, calibrated shock scenarios, persistent LLM personas, and a local browser terminal.
+Multi-asset limit-order-book and macroeconomic simulator with 5 companies, 4 household cohorts, 3 commercial banks, a Taylor-rule central bank, 4-way parallel timelines, butterfly-effect testing, causal tracing, and a 10-view browser terminal.
 
 [![CI](https://img.shields.io/badge/CI-pytest-22c55e)](#tests) [![Python](https://img.shields.io/badge/python-3.11%2B-38bdf8)](#quick-start) [![License: MIT](https://img.shields.io/badge/License-MIT-f59e0b)](LICENSE)
 
-MarketSim v4 combines a FIFO limit order book engine with calibrated crisis scenarios and optional LLM market participants in one Python process. It does not require RabbitMQ, a Rust build, or an `npm` build step.
+MarketSim v5 runs a single closed-loop economy and FIFO limit order book engine in one Python process. It does not require RabbitMQ, a Rust build, Docker, or an `npm` build step.
 
 | Feature | ABIDES | TradingAgents | TwinMarket | MarketSim v4 |
 | :--- | :---: | :---: | :---: | :---: |
@@ -22,6 +22,15 @@ MarketSim v4 combines a FIFO limit order book engine with calibrated crisis scen
 > Comparison reflects publicly documented capabilities of each project at the time of writing. Each tool targets a different workflow: ABIDES focuses on low-latency LOB research, TradingAgents on multi-agent equity research, and TwinMarket on social-sentiment simulation.
 
 ---
+
+## What's New in v0.5.0
+- **Companies, households, banks, and central bank** (`marketsim/engine/economy.py`): 5 corporate financial statements (`NVDA`, `AAPL`, `TSLA`, `JPM`, `LMT`), 4 household income cohorts, 3 commercial banks with depositor confidence and bank-run contagion, a Taylor-rule central bank (switchable mandates plus bailout + QE), and 5 configurable government policy levers (no elections).
+- **24 transaction-derived indicators**: GDP, real GDP growth, CPI inflation, unemployment, policy rate, 10Y yield, yield curve, M2, Debt/GDP, deficit, credit spread, bank capital ratio, financial stress, 90d recession probability, consumer/business confidence, Gini, savings, market cap, aggregate P/E, short interest, average spread, herd index, and Fear & Greed.
+- **Multiverse and butterfly-effect lab** (`marketsim/engine/multiverse.py`): Full-state checkpoints with `_clone_sim()`, 4-way parallel timeline branching (Baseline, Rate Cut, Bank Bailout + QE, Austerity/Hike), and controlled-RNG twin-universe perturbation tests.
+- **Causal event DAG and NL preview**: Events record `parent_ids` and `state_delta` with backward tracing (`/api/causal/trace/{node_id}`), and the persistent top command bar previews parsed shocks (`/api/disrupt/preview`) before confirming.
+- **15 historical-inspired scenarios**: Added 1929, 1970s oil stagflation, 1987 flash crash, 2000 dot-com unwind, 2008 contagion, 2020 pandemic, 2022 inflation tightening, false-rumor bank run, deflationary spiral, and AI productivity boom.
+- **Agent psychological profiles and newsroom**: 9 numerical traits (0 to 100) per persona with an Agent Inspector panel, adaptive rule strategy weights (`0.5x` to `1.6x`), and 5 news outlets with reliability ratings and delivery delays.
+- **10-view terminal UI (`?v=5.0`)**: Overview, Markets, Companies, Economy, Banks & CB, Agents, Newsroom, Timelines, Causality, and Lab with a persistent left navigation rail and top NL command bar.
 
 ## Overview
 - **10 parallel FIFO order books** (`SPY`, `NVDA`, `AAPL`, `TSLA`, `JPM`, `LMT`, `GOLD`, `OIL`, `TLT`, `BTC`) with integer-tick prices, LULD `±11%` collars, TTL order expiry, `16:00 ET` MOC closing-cross auctions, VPIN toxicity tracking, dynamic borrow fees, short recall squeezes, and emergent `IndexArb`.
@@ -91,14 +100,14 @@ All values below come verbatim from deterministic offline runs in [`benchmarks/R
 
 | Benchmark | Metric | Measured Value |
 | :--- | :--- | :--- |
-| Calm stylized facts (5 seeds, 200t, no shocks) | `NVDA` kurt / vol ACF1 / mid ACF1 | `0.96 ± 0.31` / `0.242 ± 0.031` (`5/5`) / `0.089` |
-| Calm stylized facts (5 seeds, 200t, no shocks) | `SPY` kurt / vol ACF1 / mid ACF1 | `1.52 ± 1.73` / `0.264 ± 0.130` (`5/5`) / `-0.058` |
+| Calm stylized facts (5 seeds, 200t, no shocks) | `NVDA` kurt / vol ACF1 / mid ACF1 | `2.06 ± 1.39` (`4/5`) / `0.274 ± 0.085` (`5/5`) / `0.152` |
+| Calm stylized facts (5 seeds, 200t, no shocks) | `SPY` kurt / vol ACF1 / mid ACF1 | `2.98 ± 2.75` (`5/5`) / `0.271 ± 0.045` (`5/5`) / `-0.081` |
 | Calm book health (5 seeds, 200t) | `empty_book_observations` | `0` |
-| Circuit-breaker A/B (`war_hormuz`, 3 seeds) | `SPY` max DD (`CB ON` vs `CB OFF`) | `-9.22% ± 0.75%` vs `-10.69% ± 1.17%` |
-| Circuit-breaker A/B (`war_hormuz`, 3 seeds) | `NVDA` max DD (`CB ON` vs `CB OFF`) | `-13.74% ± 1.43%` vs `-15.29% ± 1.21%` |
-| Invariants audit | PureAI zero-oracle / MOC conservation / Determinism | `PASS` / `0.0¢` and `0` share err / `52a1c46cf4821244` |
-| Throughput (`seed=42`, 120t) | Ticks/sec, mean / p95 step latency | `120.93 ticks/sec`, `8.268 ms` / `12.205 ms` |
-| WebSocket bandwidth | Full snapshot vs delta frame | `48.82 KB` vs `10.24 KB` (79.0% reduction) |
+| Circuit-breaker A/B (`war_hormuz`, 3 seeds) | `SPY` max DD (`CB ON` vs `CB OFF`) | `-11.43% ± 1.76%` vs `-10.30% ± 0.92%` |
+| Circuit-breaker A/B (`war_hormuz`, 3 seeds) | `NVDA` max DD (`CB ON` vs `CB OFF`) | `-15.12% ± 1.33%` vs `-13.13% ± 1.61%` |
+| Invariants audit | PureAI zero-oracle / MOC conservation / Determinism | `PASS` / `0.0¢` and `0` share err / `276ec27ffcbd445b` |
+| Throughput (`seed=42`, 120t) | Ticks/sec, mean / p95 step latency | `122.83 ticks/sec`, `8.140 ms` / `12.469 ms` |
+| WebSocket bandwidth | Full snapshot vs delta frame | `73.74 KB` vs `12.20 KB` (83.5% reduction) |
 
 See [benchmarks/REPORT.md](benchmarks/REPORT.md) for the full crisis calibration tables (`war_hormuz`, `bank_crisis`, `ethical_scandal`, `earnings_beat_weak_guide`), `GOLD`/`BTC` stylized facts, and Roll spreads.
 

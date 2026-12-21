@@ -3,371 +3,560 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>MarketSim v4 — Empirical Multi-Asset Exchange & LLM Digital Twin</title>
-  <link rel="stylesheet" href="/static/styles.css?v=4.4" />
+  <title>MarketSim v5 — Autonomous Financial & Economic Terminal</title>
+  <link rel="stylesheet" href="/static/styles.css?v=5.0" />
 </head>
 <body>
-  <header class="topbar">
-    <div class="brand-cluster">
-      <div class="ticker-badge">
-        <span class="dot" id="conn-dot"></span>
-        <span class="brand">MARKETSIM</span>
-        <span class="ver">v4</span>
+  <div class="app-shell">
+    <!-- Persistent Top Command Bar -->
+    <header class="topbar">
+      <div class="top-left">
+        <button id="btn-nav-toggle" class="btn-icon mobile-only" aria-label="Toggle navigation">☰</button>
+        <div class="brand-lockup">
+          <span class="conn-dot" id="conn-dot" title="WebSocket status"></span>
+          <span class="brand-name">MARKETSIM</span>
+          <span class="brand-ver">v5</span>
+        </div>
+        <div class="clock-chip">
+          <span id="clk-day">D1</span>
+          <span id="clk-time">09:30 ET</span>
+          <span class="phase-tag" id="clk-phase">OPEN</span>
+        </div>
+        <div class="kpi-pill"><span>VIX</span><b id="m-vix">16.4</b></div>
+        <div class="kpi-pill hide-md"><span>STRESS</span><b id="m-stress">18</b></div>
+        <div class="kpi-pill hide-md"><span>RATE</span><b id="m-rate">4.25%</b></div>
+        <div class="kpi-pill hide-lg"><span>AGENTS</span><b id="m-agents">218</b></div>
+        <span id="scen-badge" class="scen-pill hidden"></span>
       </div>
-      <div class="clock-chip"><b id="clk-time">09:30 ET</b><span id="clk-phase">OPENING</span></div>
-      <div class="macro-pill"><span>VIX</span><b id="m-vix">16.4</b></div>
-      <div class="macro-pill"><span>AGENTS</span><b id="m-agents">218</b></div>
-      <div class="macro-pill danger-m"><span>LIQS</span><b id="m-liqs">0</b></div>
-      <div class="macro-pill cal-pill" id="cal-chip" title="Next scheduled catalyst"><span>NEXT</span><b id="m-cal">—</b></div>
-      <span id="scen-badge" class="pill regime-squeeze hidden"></span>
+
+      <form id="nl-bar" class="nl-bar" autocomplete="off">
+        <select id="nl-mode" class="nl-select" title="Official news or unverified rumor">
+          <option value="news">Wire</option>
+          <option value="rumor">Rumor</option>
+        </select>
+        <select id="nl-target" class="nl-select" title="Target asset">
+          <option value="AUTO">AUTO</option><option value="ALL">ALL</option>
+          <option value="NVDA">NVDA</option><option value="AAPL">AAPL</option>
+          <option value="TSLA">TSLA</option><option value="JPM">JPM</option>
+          <option value="LMT">LMT</option><option value="GOLD">GOLD</option>
+          <option value="OIL">OIL</option><option value="TLT">TLT</option>
+          <option value="BTC">BTC</option><option value="SPY">SPY</option>
+        </select>
+        <input id="nl-input" type="text" maxlength="240" placeholder="Press / to inject economic event or headline..." />
+        <button type="button" id="btn-nl-preview" class="btn-top">Preview</button>
+        <button type="submit" class="btn-top btn-accent">Inject</button>
+      </form>
+
+      <div class="top-right">
+        <button id="btn-llm" class="btn-top llm-btn" title="Configure 3-Tier LLM & Eco Budget">
+          <span class="llm-dot" id="llm-dot"></span>
+          <span id="llm-label">RULES</span>
+        </button>
+        <button id="btn-cmd" class="btn-top hide-md" title="Command Palette">Ctrl+K</button>
+        <button id="btn-cb" class="btn-top hide-lg" title="Colorblind palette">CB</button>
+        <button id="btn-toggle" class="btn-top btn-primary">Pause</button>
+        <button id="btn-step" class="btn-top hide-md">Step</button>
+        <select id="sel-speed" class="nl-select" title="Tick speed">
+          <option value="1">1×</option><option value="2" selected>2×</option>
+          <option value="4">4×</option><option value="8">8×</option>
+        </select>
+      </div>
+    </header>
+
+    <!-- NL Preview Banner (appears before confirming an intervention) -->
+    <div id="nl-preview-bar" class="nl-preview hidden" role="status">
+      <div class="nl-prev-info">
+        <b id="prev-title">Preview</b>
+        <span id="prev-meta" class="mono"></span>
+        <span id="prev-impacts" class="mono"></span>
+      </div>
+      <div class="nl-prev-actions">
+        <button id="btn-prev-cancel" class="btn-top">Cancel</button>
+        <button id="btn-prev-confirm" class="btn-top btn-accent">Confirm &amp; Inject</button>
+      </div>
     </div>
 
-    <div class="controls">
-      <button id="btn-cmd" class="btn" title="Command Palette (Ctrl+K)">Ctrl+K</button>
-      <button id="btn-scenarios" class="btn btn-accent">Scenarios</button>
-      <button id="btn-llm" class="btn btn-llm" title="Configure 3-tier OmniRoute / Ollama / OpenAI LLM router">
-        <span class="llm-dot" id="llm-dot"></span>
-        <span id="llm-label">RULES (24)</span>
-      </button>
-      <button id="btn-cb" class="btn" title="Toggle colorblind Blue/Orange palette">CB</button>
-      <button id="btn-dens" class="btn" title="Toggle Compact / Comfort density">Fit</button>
-      <button id="btn-sfx" class="btn" title="Toggle audio chimes">SFX</button>
-      <button id="btn-api" class="btn" title="External bot REST & WS API">API</button>
-      <a href="/api/replay/export" class="btn" title="Export JSON replay">JSON</a>
-      <a id="btn-csv" href="/api/replay/csv/NVDA" class="btn" title="Export CSV candles">CSV</a>
-      <button id="btn-toggle" class="btn btn-primary" title="Space">Pause</button>
-      <button id="btn-step" class="btn">Step</button>
-      <select id="sel-speed" class="select" aria-label="Simulation speed">
-        <option value="1">1×</option><option value="2" selected>2×</option><option value="4">4×</option><option value="6">6×</option><option value="8">8×</option>
-      </select>
-      <button id="btn-reset" class="btn" title="Seed & Reset / A-B Test">Reset</button>
-    </div>
-  </header>
+    <!-- Shell Body: Left Rail + Main View -->
+    <div class="shell-body">
+      <nav id="sidenav" class="sidenav" aria-label="Primary views">
+        <button type="button" class="nav-btn active" data-view="overview"><span class="nav-ic">◈</span><span>Overview</span></button>
+        <button type="button" class="nav-btn" data-view="markets"><span class="nav-ic">▤</span><span>Markets</span></button>
+        <button type="button" class="nav-btn" data-view="companies"><span class="nav-ic">▥</span><span>Companies</span></button>
+        <button type="button" class="nav-btn" data-view="economy"><span class="nav-ic">◎</span><span>Economy</span></button>
+        <button type="button" class="nav-btn" data-view="banks"><span class="nav-ic">▣</span><span>Banks &amp; CB</span></button>
+        <button type="button" class="nav-btn" data-view="agents"><span class="nav-ic">◉</span><span>Agents</span></button>
+        <button type="button" class="nav-btn" data-view="newsroom"><span class="nav-ic">≡</span><span>Newsroom</span></button>
+        <button type="button" class="nav-btn" data-view="timelines"><span class="nav-ic">⎇</span><span>Timelines</span></button>
+        <button type="button" class="nav-btn" data-view="causality"><span class="nav-ic">⑂</span><span>Causality</span></button>
+        <button type="button" class="nav-btn" data-view="lab"><span class="nav-ic">⌬</span><span>Lab</span></button>
+        <div class="nav-foot">
+          <div class="mono tiny muted">Hash <span id="tape-hash">#0000</span></div>
+          <div class="mono tiny muted">Liqs <b id="m-liqs">0</b> · Fees <b id="m-fees">$0</b></div>
+        </div>
+      </nav>
 
-  <nav id="ticker-strip" class="ticker-strip" aria-label="Market watchlist"></nav>
+      <main class="main-stage">
+        <!-- Global 10-Asset Sparkline Strip -->
+        <section id="ticker-strip" class="ticker-strip" aria-label="Live tickers"></section>
 
-  <main id="workspace" class="workspace">
-    <section class="stage">
-      <div id="chart-panel" class="panel chart-panel">
-        <div class="panel-head">
-          <div class="title-row">
-            <span id="active-sym" class="sym-hero">NVDA</span>
-            <span id="active-name" class="sub-stat">Nvidia Corp (Sim)</span>
-            <span id="active-px" class="hero-px">$140.00</span>
-            <span id="active-chg" class="delta neutral">+0.00%</span>
-            <span id="active-regime" class="pill regime-calm">CALM</span>
-          </div>
-          <div class="toggles">
-            <div class="tf-pills">
-              <button class="btn-mini tf-btn" data-tf="1">1t</button>
-              <button class="btn-mini tf-btn active" data-tf="3">3t</button>
-              <button class="btn-mini tf-btn" data-tf="10">10t</button>
+        <!-- VIEW: OVERVIEW -->
+        <section id="view-overview" class="view active">
+          <div class="brief-banner">
+            <div>
+              <div class="eyebrow">SIMULATION BRIEFING</div>
+              <h1 id="ov-title">MarketSim — Day 1, Opening Session</h1>
+              <p id="ov-sub" class="muted">Live double-entry order books coupled to 5 companies, 4 household cohorts, 3 commercial banks, and a Taylor-rule central bank.</p>
             </div>
-            <label class="chip-toggle"><input type="checkbox" id="chk-ema" checked /> EMA</label>
-            <label class="chip-toggle"><input type="checkbox" id="chk-fv" checked /> FV</label>
-            <label class="chip-toggle"><input type="checkbox" id="chk-vwap" checked /> VWAP</label>
-            <label class="chip-toggle"><input type="checkbox" id="chk-collar" /> Col</label>
-            <button id="btn-fullscreen" class="btn-mini" title="Expand chart (F)">⛶</button>
+            <div class="brief-actions">
+              <button class="btn-top btn-accent" data-jump="timelines">Open Multiverse</button>
+              <button class="btn-top" data-jump="markets">Trade Terminal</button>
+            </div>
           </div>
-        </div>
-        <div class="chart-subbar">
-          <div id="ohlc-cells" class="ohlc-cells"></div>
-          <div class="micro-metrics">
-            <span>IV <b id="a-iv">—</b></span>
-            <span>GEX <b id="a-gex">—</b></span>
-            <span>VPIN <b id="a-vpin">—</b></span>
-            <span>BRW <b id="a-brw">—</b></span>
-            <span>SPRD <b id="a-sprd">—</b></span>
-            <span>OFI <b id="a-ofi">—</b></span>
-            <span title="14-tick Relative Strength Index">RSI <b id="a-rsi" class="rsi-val">—</b></span>
-            <span>KURT <b id="a-kurt">—</b></span>
-            <span id="tape-hash" class="hash-tag"></span>
-          </div>
-        </div>
-        <div class="chart-wrap">
-          <canvas id="chart"></canvas>
-          <div id="marker-pop" class="marker-pop hidden"></div>
-          <div id="halt-banner" class="halt-banner hidden">LULD CIRCUIT BREAKER — TRADING HALTED</div>
-        </div>
-      </div>
 
-      <div id="bottom-panel" class="panel bottom-panel">
-        <div class="panel-head tabs-head">
-          <div class="tabs">
-            <button class="tab active" data-tab="species">Leaderboard</button>
-            <button class="tab" data-tab="personas">Funds (24)<span id="badge-personas" class="tab-badge hidden"></span></button>
-            <button class="tab" data-tab="options">Options & GEX</button>
-            <button class="tab" data-tab="curves">Race Curves</button>
-            <button class="tab" data-tab="analytics">Matrix & Facts</button>
-            <button class="tab" data-tab="events">Events<span id="badge-events" class="tab-badge hidden"></span></button>
-          </div>
-          <div class="consensus-wrap">
-            <span>CONSENSUS</span>
-            <div class="consensus-track"><div id="cons-fill" class="cons-fill"></div></div>
-            <b id="m-cons">50%</b>
-          </div>
-        </div>
+          <div id="ov-kpis" class="kpi-grid-6"></div>
 
-        <div id="tab-species" class="tab-body active">
-          <table class="data-table">
-            <thead><tr><th>Species</th><th class="num">Bots</th><th class="num">Equity</th><th class="num">PnL ($)</th><th class="num">PnL %</th><th class="num">Volume</th><th class="num">Liqs</th></tr></thead>
-            <tbody id="tbl-species"></tbody>
-          </table>
-        </div>
-        <div id="tab-personas" class="tab-body">
-          <table class="data-table">
-            <thead><tr><th>Tier</th><th>Handle</th><th>Role</th><th class="num">PnL ($)</th><th class="num">PnL %</th><th class="num">DD %</th><th>Holdings</th><th class="num">Liqs</th></tr></thead>
-            <tbody id="tbl-personas"></tbody>
-          </table>
-        </div>
-        <div id="tab-options" class="tab-body options-tab-grid">
-          <div class="opt-left">
-            <div class="opt-meta">
-              <div class="dte-pills">
-                <span>Expiry:</span>
-                <button class="btn-mini dte-btn" data-dte="7">7D</button>
-                <button class="btn-mini dte-btn active" data-dte="21">21D</button>
-                <button class="btn-mini dte-btn" data-dte="60">60D</button>
+          <div class="two-col">
+            <div class="card">
+              <div class="card-head"><h3>Macro Trajectory</h3><span class="mono tiny muted">GDP · CPI · Unemp · Stress</span></div>
+              <div class="canvas-box h-240"><canvas id="macro-canvas"></canvas></div>
+            </div>
+            <div class="card">
+              <div class="card-head"><h3>Banking &amp; Companies Snapshot</h3><button class="btn-mini" data-jump="banks">Inspect →</button></div>
+              <div id="ov-banks" class="stack-sm"></div>
+              <div class="divider"></div>
+              <div id="ov-companies" class="mini-grid-5"></div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head"><h3>24 Live Economic &amp; Market Indicators</h3><span class="mono tiny muted">Derived from simulation state</span></div>
+            <div id="ov-indicators" class="ind-grid"></div>
+          </div>
+        </section>
+
+        <!-- VIEW: MARKETS -->
+        <section id="view-markets" class="view">
+          <div class="markets-grid">
+            <div class="markets-left">
+              <div class="card chart-card">
+                <div class="card-head chart-head">
+                  <div class="asset-title">
+                    <span id="active-sym" class="sym-big">NVDA</span>
+                    <span id="active-name" class="muted">Nvidia Corp (Sim)</span>
+                    <span id="active-px" class="px-big">$140.00</span>
+                    <span id="active-chg" class="delta pos">+0.00%</span>
+                    <span id="active-regime" class="regime-pill">CALM</span>
+                  </div>
+                  <div class="chart-toggles">
+                    <button class="btn-mini tf-btn" data-tf="1">1t</button>
+                    <button class="btn-mini tf-btn active" data-tf="3">3t</button>
+                    <button class="btn-mini tf-btn" data-tf="10">10t</button>
+                    <label class="chk"><input type="checkbox" id="chk-ema" checked /> EMA</label>
+                    <label class="chk"><input type="checkbox" id="chk-fv" checked /> FV</label>
+                    <label class="chk"><input type="checkbox" id="chk-vwap" checked /> VWAP</label>
+                    <label class="chk"><input type="checkbox" id="chk-collar" /> Col</label>
+                    <button id="btn-fullscreen" class="btn-mini" title="Fullscreen chart (F)">⛶</button>
+                  </div>
+                </div>
+                <div class="chart-subbar">
+                  <div id="ohlc-cells" class="ohlc-cells"></div>
+                  <div class="stat-cells">
+                    <span>IV <b id="a-iv">0%</b></span>
+                    <span>GEX <b id="a-gex">0M</b></span>
+                    <span>VPIN <b id="a-vpin">0.0</b></span>
+                    <span>BRW <b id="a-brw">0bp</b></span>
+                    <span>SPRD <b id="a-sprd">0bp</b></span>
+                    <span>OFI <b id="a-ofi">0</b></span>
+                    <span>RSI <b id="a-rsi">50</b></span>
+                    <span class="hash-tag" id="chart-hash">#0000</span>
+                  </div>
+                </div>
+                <div class="chart-stage">
+                  <canvas id="chart"></canvas>
+                  <div id="marker-pop" class="marker-pop hidden"></div>
+                  <div id="halt-banner" class="halt-banner hidden">LULD CIRCUIT BREAKER — TRADING HALTED</div>
+                </div>
               </div>
-              <span id="opt-status" class="sub-stat"></span>
+
+              <!-- Accessible Sub-Tabs -->
+              <div class="card bottom-card">
+                <div class="tabs-bar" role="tablist" aria-label="Market analytics">
+                  <button type="button" role="tab" class="tab-btn active" aria-selected="true" data-tab="species">Leaderboard</button>
+                  <button type="button" role="tab" class="tab-btn" aria-selected="false" data-tab="options">Options &amp; GEX</button>
+                  <button type="button" role="tab" class="tab-btn" aria-selected="false" data-tab="curves">Race Curves</button>
+                  <button type="button" role="tab" class="tab-btn" aria-selected="false" data-tab="analytics">Matrix &amp; Facts</button>
+                  <button type="button" role="tab" class="tab-btn" aria-selected="false" data-tab="events">Events</button>
+                  <div class="cons-meter"><span>CONSENSUS</span><div class="cons-track"><div id="cons-fill" class="cons-fill"></div></div><b id="m-cons">50%</b></div>
+                </div>
+                <div role="tabpanel" id="tab-species" class="tab-pane active">
+                  <div class="table-wrap" tabindex="0" role="region" aria-label="Species leaderboard">
+                    <table class="data-table"><thead><tr><th>Species</th><th class="num">Bots</th><th class="num">Equity</th><th class="num">PnL ($)</th><th class="num">PnL %</th><th class="num">Vol</th><th class="num">Liqs</th></tr></thead><tbody id="tbl-species"></tbody></table>
+                  </div>
+                </div>
+                <div role="tabpanel" id="tab-options" class="tab-pane" hidden>
+                  <div class="opt-grid">
+                    <div>
+                      <div class="row-between pb-4">
+                        <div class="row gap-4"><span class="muted tiny">Expiry</span><button class="btn-mini dte-btn" data-dte="7">7D</button><button class="btn-mini dte-btn active" data-dte="21">21D</button><button class="btn-mini dte-btn" data-dte="60">60D</button></div>
+                        <span id="opt-status" class="mono tiny muted"></span>
+                      </div>
+                      <div class="table-wrap"><table class="data-table"><thead><tr><th>Call</th><th class="num">Price</th><th class="num">Δ</th><th class="num strike-col">Strike</th><th class="num">IV%</th><th class="num">Δ</th><th class="num">Put $</th><th>Put</th></tr></thead><tbody id="tbl-options"></tbody></table></div>
+                    </div>
+                    <div class="canvas-box h-200"><canvas id="smile-canvas"></canvas></div>
+                  </div>
+                </div>
+                <div role="tabpanel" id="tab-curves" class="tab-pane" hidden><div class="canvas-box h-210"><canvas id="equity-canvas"></canvas></div></div>
+                <div role="tabpanel" id="tab-analytics" class="tab-pane" hidden>
+                  <div class="analytics-grid">
+                    <div class="table-wrap"><div class="mini-label">Rolling 10×10 Correlation</div><table id="corr-table" class="corr-table"></table></div>
+                    <div class="stack-sm">
+                      <div id="facts-cards" class="facts-grid"></div>
+                      <div class="canvas-box h-120"><canvas id="hist-canvas"></canvas></div>
+                    </div>
+                  </div>
+                </div>
+                <div role="tabpanel" id="tab-events" class="tab-pane" hidden><ul id="event-list" class="event-list"></ul></div>
+              </div>
             </div>
-            <table class="data-table opt-table">
-              <thead><tr><th>Call</th><th class="num">Bid/Ask</th><th class="num">Δ</th><th class="num strike-col">STRIKE</th><th class="num">IV%</th><th class="num">Δ</th><th class="num">Put $</th><th>Put</th></tr></thead>
-              <tbody id="tbl-options"></tbody>
-            </table>
-          </div>
-          <div class="opt-right"><canvas id="smile-canvas"></canvas></div>
-        </div>
-        <div id="tab-curves" class="tab-body curves-body"><canvas id="equity-canvas"></canvas></div>
-        <div id="tab-analytics" class="tab-body analytics-body">
-          <div class="corr-wrap"><div class="mini-title">Rolling 10×10 Correlation Matrix</div><table id="corr-table" class="corr-table"></table></div>
-          <div class="facts-col">
-            <div id="facts-cards" class="facts-cards"></div>
-            <div class="hist-wrap"><div class="mini-title">Return Distribution (<span id="hist-sym">NVDA</span>)</div><canvas id="hist-canvas"></canvas></div>
-          </div>
-        </div>
-        <div id="tab-events" class="tab-body"><ul id="event-list" class="event-list"></ul></div>
-      </div>
-    </section>
 
-    <div class="resizer" id="resizer-1" title="Drag to resize"></div>
+            <!-- Right Markets Column: Desk + L2 Book + Tape -->
+            <div class="markets-right">
+              <div class="card desk-card">
+                <div class="card-head">
+                  <div class="row gap-4">
+                    <button class="btn-mini dt-btn active" data-dt="ticket">Desk</button>
+                    <button class="btn-mini dt-btn" data-dt="trades">Trades</button>
+                  </div>
+                  <span id="op-pnl" class="mono tiny">$0 (0.00%)</span>
+                </div>
+                <div id="desk-ticket" class="stack-xs">
+                  <div class="row-between mono tiny">
+                    <span>Cash <b id="op-cash">$100k</b></span>
+                    <span>Eq <b id="op-eq">$100k</b></span>
+                    <select id="op-type" class="nl-select mini"><option value="MARKET">MKT</option><option value="LIMIT">LMT</option><option value="STOP">STOP</option><option value="TRAILING_STOP">TRAIL%</option><option value="IOC">IOC</option><option value="FOK">FOK</option></select>
+                    <input id="op-lmt" class="mini-input hidden" type="number" step="0.01" placeholder="Px/%" />
+                  </div>
+                  <div class="order-row">
+                    <input id="op-qty" class="qty-in" type="number" min="1" max="5000" value="10" aria-label="Order quantity" />
+                    <button class="btn-ord buy" data-act="BUY">BUY</button>
+                    <button class="btn-ord sell" data-act="SELL">SELL</button>
+                    <button class="btn-ord short" data-act="SHORT">SHRT</button>
+                    <button class="btn-ord cov" data-act="COVER">COV</button>
+                  </div>
+                  <div class="row gap-4">
+                    <button class="btn-mini sz-btn grow" data-frac="0.25">25%</button>
+                    <button class="btn-mini sz-btn grow" data-frac="0.5">50%</button>
+                    <button class="btn-mini sz-btn grow" data-frac="0.9">MAX</button>
+                    <button id="btn-flatten" class="btn-mini warn-btn">FLATTEN</button>
+                  </div>
+                  <div id="op-msg" class="mono tiny muted"></div>
+                  <div id="op-positions" class="chip-row"></div>
+                  <div id="op-open-orders" class="chip-row"></div>
+                </div>
+                <div id="desk-trades" class="hidden"><div id="op-trades-list" class="trades-list"></div></div>
+              </div>
 
-    <section class="book-col">
-      <div class="panel desk-panel">
-        <div class="panel-head">
-          <div class="desk-tabs">
-            <button class="btn-mini dt-btn active" data-dt="ticket">Desk (@operator)</button>
-            <button class="btn-mini dt-btn" data-dt="trades">Trades</button>
-          </div>
-          <span id="op-pnl" class="sub-stat">$100,000</span>
-        </div>
-        <div id="desk-ticket" class="desk-body">
-          <div class="desk-row">
-            <span class="sub-stat">Cash <b id="op-cash">$100k</b></span>
-            <span class="sub-stat">Eq <b id="op-eq">$100k</b></span>
-            <select id="op-type" class="select mini-sel">
-              <option value="MARKET">MKT</option><option value="LIMIT">LMT</option><option value="STOP">STOP</option>
-              <option value="TRAILING_STOP">TRAIL%</option><option value="IOC">IOC</option><option value="FOK">FOK</option>
-            </select>
-            <input id="op-lmt" class="lmt-input hidden" type="number" step="0.01" placeholder="Price/%" />
-          </div>
-          <div class="order-ticket">
-            <label class="qty-wrap"><span>QTY</span><input id="op-qty" type="number" min="1" max="5000" value="10" /></label>
-            <button class="btn btn-buy" data-act="BUY">BUY</button>
-            <button class="btn btn-sell" data-act="SELL">SELL</button>
-            <button class="btn btn-short" data-act="SHORT">SHORT</button>
-            <button class="btn btn-cov" data-act="COVER">COV</button>
-          </div>
-          <div class="size-pills">
-            <button class="btn-mini sz-btn" data-frac="0.25">25%</button>
-            <button class="btn-mini sz-btn" data-frac="0.5">50%</button>
-            <button class="btn-mini sz-btn" data-frac="0.9">MAX</button>
-            <button id="btn-flatten" class="btn-mini btn-close-opt">FLATTEN ALL</button>
-          </div>
-          <div id="op-msg" class="op-msg"></div>
-          <div id="op-positions" class="op-positions"></div>
-          <div id="op-open-orders" class="op-open-orders"></div>
-        </div>
-        <div id="desk-trades" class="desk-body hidden">
-          <div id="op-trades-list" class="trades-list"></div>
-        </div>
-      </div>
+              <div class="card book-card">
+                <div class="card-head"><h3>Depth · <span id="book-sym">NVDA</span></h3><div class="row gap-4"><button id="btn-depth-mode" class="btn-mini">Chart</button><span id="book-imb" class="mono tiny muted">IMB 0.00</span></div></div>
+                <canvas id="depth-canvas" class="depth-canvas hidden"></canvas>
+                <div id="ladder-wrap">
+                  <div class="book-hdr"><span>Price</span><span>Size</span><span>Ord</span></div>
+                  <div id="book-asks" class="book-side"></div>
+                  <div class="book-mid"><span id="book-mid-px">$140.00</span><span id="book-micro" class="muted tiny">µ —</span></div>
+                  <div id="book-bids" class="book-side"></div>
+                </div>
+              </div>
 
-      <div class="panel book-panel">
-        <div class="panel-head">
-          <span class="panel-title">Depth · <span id="book-sym">NVDA</span></span>
-          <div class="toggles">
-            <button id="btn-depth-mode" class="btn-mini">Chart</button>
-            <span id="book-imb" class="sub-stat">IMB 0.00</span>
+              <div class="card tape-card">
+                <div class="card-head"><h3>Global Tape</h3><span class="mono tiny muted">INTERLEAVED</span></div>
+                <div class="tape-hdr"><span>Sym</span><span>Price</span><span>Qty</span><span>Tag</span></div>
+                <div id="tape-list" class="tape-list"></div>
+              </div>
+            </div>
           </div>
-        </div>
-        <canvas id="depth-canvas" class="depth-canvas hidden"></canvas>
-        <div id="ladder-wrap" class="ladder-wrap">
-          <div class="book-header"><span>Price</span><span>Size</span><span>Ord</span></div>
-          <div id="book-asks" class="book-side asks"></div>
-          <div class="book-mid"><span id="book-mid-px">$140.00</span><span id="book-micro" class="micro">µ —</span></div>
-          <div id="book-bids" class="book-side bids"></div>
-        </div>
-      </div>
+        </section>
 
-      <div class="panel tape-panel">
-        <div class="panel-head"><span class="panel-title">Global Tape</span><span class="sub-stat">INTERLEAVED</span></div>
-        <div class="tape-header"><span>Sym</span><span>Price</span><span>Qty</span><span>Tag</span></div>
-        <div id="tape-list" class="tape-list"></div>
-      </div>
-    </section>
+        <!-- VIEW: COMPANIES -->
+        <section id="view-companies" class="view">
+          <div class="view-head">
+            <h2>Companies &amp; Live Financial Statements</h2>
+            <p class="muted">Income statements, cash reserves, debt, margins, credit ratings, layoffs, and bankruptcy driven by demand, rates, oil costs, and corporate tax.</p>
+          </div>
+          <div id="companies-grid" class="companies-grid"></div>
+        </section>
 
-    <div class="resizer" id="resizer-2" title="Drag to resize"></div>
+        <!-- VIEW: ECONOMY -->
+        <section id="view-economy" class="view">
+          <div class="view-head">
+            <h2>Real Economy &amp; Government Policy Axes</h2>
+            <p class="muted">No elections or political parties. Adjust fiscal and regulatory levers directly and observe second-order effects on households, profits, inflation, and markets.</p>
+          </div>
+          <div class="two-col">
+            <div class="card">
+              <div class="card-head"><h3>Government Policy Levers</h3><span id="gov-debt-lbl" class="mono tiny muted">Debt/GDP 84%</span></div>
+              <div class="policy-sliders">
+                <label class="p-slider"><span>Corporate Tax</span><input type="range" id="pol-ctax" min="5" max="45" step="0.5" value="21" /><b id="v-ctax">21.0%</b></label>
+                <label class="p-slider"><span>Income Tax</span><input type="range" id="pol-itax" min="5" max="50" step="0.5" value="24" /><b id="v-itax">24.0%</b></label>
+                <label class="p-slider"><span>Gov Spending Index</span><input type="range" id="pol-spend" min="70" max="150" step="1" value="100" /><b id="v-spend">100</b></label>
+                <label class="p-slider"><span>Regulation Tightness</span><input type="range" id="pol-reg" min="0" max="100" step="1" value="50" /><b id="v-reg">50</b></label>
+                <label class="p-slider"><span>External Demand</span><input type="range" id="pol-ext" min="70" max="135" step="1" value="100" /><b id="v-ext">100</b></label>
+              </div>
+            </div>
+            <div class="card">
+              <div class="card-head"><h3>Household Income Cohorts</h3><span class="mono tiny muted">4 simplified tiers</span></div>
+              <div id="cohorts-list" class="stack-sm"></div>
+            </div>
+          </div>
+          <div class="card">
+            <div class="card-head"><h3>Macro Time Series</h3><span class="mono tiny muted">Real-time simulation history</span></div>
+            <div class="canvas-box h-240"><canvas id="macro-canvas-2"></canvas></div>
+          </div>
+        </section>
 
-    <section class="social-col">
-      <div class="panel shock-panel">
-        <div class="panel-head">
-          <span class="panel-title">God-Mode Disruptions</span>
-          <div class="toggles">
-            <label class="chip-toggle small" title="When ON, headlines do NOT shift fair value — only real LLM personas move price!"><input type="checkbox" id="chk-pure" /> PureAI</label>
-            <label class="chip-toggle small"><input type="checkbox" id="chk-cal" checked /> Cal</label>
-            <label class="chip-toggle small"><input type="checkbox" id="chk-cb" checked /> CB</label>
+        <!-- VIEW: BANKS & CB -->
+        <section id="view-banks" class="view">
+          <div class="view-head">
+            <h2>Commercial Banking &amp; Central Bank</h2>
+            <p class="muted">Deposits, loans, capital ratios, default rates, depositor confidence, bank-run contagion, and Taylor-rule monetary policy.</p>
           </div>
-        </div>
-        <div id="shock-grid" class="shock-grid"></div>
-        <form id="headline-form" class="headline-form">
-          <div class="disrupt-row">
-            <select id="disrupt-target" class="select">
-              <option value="AUTO">AUTO</option><option value="ALL">ALL</option>
-              <option value="NVDA">NVDA</option><option value="AAPL">AAPL</option>
-              <option value="TSLA">TSLA</option><option value="JPM">JPM</option>
-              <option value="LMT">LMT</option><option value="GOLD">GOLD</option>
-              <option value="OIL">OIL</option><option value="TLT">TLT</option>
-              <option value="BTC">BTC</option><option value="SPY">SPY</option>
-            </select>
-            <select id="disrupt-mode" class="select">
-              <option value="news">Official Wire</option><option value="rumor">FinTwit Rumor</option>
-            </select>
+          <div id="banks-grid" class="three-col"></div>
+          <div class="card">
+            <div class="card-head"><h3>Central Bank Policy Desk</h3><span id="cb-last-dec" class="mono tiny muted">Holding rates steady.</span></div>
+            <div class="cb-controls">
+              <div class="row gap-8 wrap">
+                <label class="field-inline"><span>Mandate</span>
+                  <select id="cb-regime" class="nl-select">
+                    <option value="TAYLOR_RULE">Taylor Rule</option>
+                    <option value="INFLATION_HAWK">Inflation Hawk</option>
+                    <option value="EMPLOYMENT_DOVE">Employment Dove</option>
+                    <option value="FIXED">Fixed Rate</option>
+                  </select>
+                </label>
+                <label class="field-inline"><span>Manual Rate %</span>
+                  <input id="cb-rate-in" type="number" min="0" max="15" step="0.25" value="4.25" class="mini-input" />
+                  <button id="btn-cb-set" class="btn-top">Set Rate</button>
+                </label>
+              </div>
+              <div class="row gap-8 wrap">
+                <button id="btn-bank-shock" class="btn-top warn-solid">Trigger Bank Run Shock</button>
+                <button id="btn-bailout" class="btn-top btn-accent">Emergency Bailout + QE ($55B)</button>
+              </div>
+            </div>
           </div>
-          <div class="disrupt-row">
-            <input id="headline-input" type="text" maxlength="240" placeholder="Press / to disrupt (ethics, war, rumor...)" />
-            <button type="submit" class="btn btn-accent">Send</button>
-          </div>
-        </form>
-        <div class="sliders">
-          <label class="slider-row"><span>Retail Panic</span><input type="range" id="sl-panic" min="0.2" max="2.5" step="0.1" value="1.0" /><b id="val-panic">1.0×</b></label>
-          <label class="slider-row"><span>Short Lev</span><input type="range" id="sl-short" min="0.4" max="2.5" step="0.1" value="1.0" /><b id="val-short">1.0×</b></label>
-          <label class="slider-row"><span>MM Fear</span><input type="range" id="sl-mm" min="0.3" max="2.5" step="0.1" value="1.0" /><b id="val-mm">1.0×</b></label>
-        </div>
-      </div>
+        </section>
 
-      <div class="panel forum-panel">
-        <div class="panel-head">
-          <span class="panel-title">Social Wire</span>
-          <div class="wire-filters">
-            <button class="btn-mini wf active" data-wf="ALL">All</button>
-            <button class="btn-mini wf" data-wf="SYM">Sym</button>
-            <button class="btn-mini wf" data-wf="LLM">LLM</button>
-            <button class="btn-mini wf" data-wf="BULL">Bull</button>
-            <button class="btn-mini wf" data-wf="BEAR">Bear</button>
-            <button class="btn-mini wf" data-wf="NEWS">Wire</button>
+        <!-- VIEW: AGENTS -->
+        <section id="view-agents" class="view">
+          <div class="view-head">
+            <h2>Agents &amp; Psychological Inspector</h2>
+            <p class="muted">Click any persona to inspect psychological traits, PnL, open positions, rivalry, and persistent SQLite memories. Rule weights adapt from rolling performance.</p>
           </div>
-        </div>
-        <div id="llm-banner" class="llm-banner">
-          Offline persona rules active — click <b>RULES (24)</b> above to paste your OmniRoute/OpenAI key for real LLM agents.
-        </div>
-        <div class="wire-search-wrap">
-          <input id="wire-search" type="text" placeholder="Filter @handle or keyword..." />
-        </div>
-        <div id="forum-list" class="forum-list"></div>
-      </div>
-    </section>
-  </main>
+          <div class="agents-layout">
+            <div class="card">
+              <div class="card-head"><h3>Adaptive Rule Strategy Weights</h3><span class="mono tiny muted">PnL-driven scaling</span></div>
+              <div id="strat-weights" class="ind-grid mb-8"></div>
+              <div class="table-wrap" tabindex="0" role="region" aria-label="24 Named Personas">
+                <table class="data-table"><thead><tr><th>Tier</th><th>Handle</th><th>Role</th><th class="num">PnL ($)</th><th class="num">PnL %</th><th class="num">DD%</th><th class="num">Liqs</th></tr></thead><tbody id="tbl-personas"></tbody></table>
+              </div>
+            </div>
+            <div class="card inspector-card">
+              <div class="card-head"><h3>Agent Inspector</h3><span id="insp-tier" class="mono tiny muted">Select a persona</span></div>
+              <div id="inspector-body" class="muted">Click any row in the personas table to inspect psychological traits, holdings, and persistent memory.</div>
+            </div>
+          </div>
+        </section>
+
+        <!-- VIEW: NEWSROOM -->
+        <section id="view-newsroom" class="view">
+          <div class="view-head">
+            <h2>Newsroom &amp; Social Wire</h2>
+            <p class="muted">Five outlets with distinct reliability and delivery delay, plus threaded reactions from the 24 personas.</p>
+          </div>
+          <div id="outlets-grid" class="five-col"></div>
+          <div class="card">
+            <div class="card-head">
+              <h3>Live Wire &amp; Agent Feed</h3>
+              <div class="row gap-4 wrap">
+                <button class="btn-mini wf active" data-wf="ALL">All</button>
+                <button class="btn-mini wf" data-wf="SYM">Sym</button>
+                <button class="btn-mini wf" data-wf="LLM">LLM</button>
+                <button class="btn-mini wf" data-wf="BULL">Bull</button>
+                <button class="btn-mini wf" data-wf="BEAR">Bear</button>
+                <button class="btn-mini wf" data-wf="NEWS">Wire</button>
+                <input id="wire-search" class="mini-input wide" type="text" placeholder="Filter @handle or keyword..." />
+              </div>
+            </div>
+            <div id="llm-banner" class="llm-banner">Offline persona rules active. Click <b>RULES</b> in the topbar to connect OmniRoute/OpenAI with eco credit caps.</div>
+            <div id="forum-list" class="forum-list tall"></div>
+          </div>
+        </section>
+
+        <!-- VIEW: TIMELINES (MULTIVERSE & BUTTERFLY) -->
+        <section id="view-timelines" class="view">
+          <div class="view-head">
+            <h2>Multiverse Timelines &amp; Butterfly Effect</h2>
+            <p class="muted">Save full-state checkpoints, fork 4 parallel timelines on identical RNG seeds, or test how one tiny perturbation diverges over time.</p>
+          </div>
+          <div class="two-col">
+            <div class="card">
+              <div class="card-head"><h3>Checkpoints</h3><button id="btn-cp-save" class="btn-top btn-primary">Save Checkpoint</button></div>
+              <div class="row gap-6 pb-4"><input id="cp-label" class="mini-input grow" type="text" placeholder="Label (e.g. Pre-Shock Baseline)" /></div>
+              <div id="cp-list" class="stack-xs"></div>
+            </div>
+            <div class="card">
+              <div class="card-head"><h3>4-Way Parallel Timelines</h3><button id="btn-run-timelines" class="btn-top btn-accent">Run 4 Branches</button></div>
+              <div class="row gap-8 pb-4">
+                <label class="field-inline"><span>Ticks</span><input id="tl-ticks" type="number" min="20" max="200" value="60" class="mini-input" /></label>
+                <label class="field-inline"><span>From</span><select id="tl-cp" class="nl-select"><option value="">Live state</option></select></label>
+              </div>
+              <p class="muted tiny">Compares: Baseline · Rate Cut · Bank Bailout + QE · Austerity / Hike</p>
+            </div>
+          </div>
+          <div class="card">
+            <div class="card-head"><h3>Timeline Divergence (SPY %)</h3><span id="tl-meta" class="mono tiny muted">Click Run 4 Branches</span></div>
+            <div class="canvas-box h-220"><canvas id="timelines-canvas"></canvas></div>
+            <div class="table-wrap mt-8"><table class="data-table"><thead><tr><th>Timeline</th><th class="num">SPY %</th><th class="num">GDP %</th><th class="num">Unemp %</th><th class="num">CPI %</th><th class="num">Bank Fails</th><th class="num">Debt/GDP</th><th class="num">VIX</th><th class="num">Liqs</th><th>Hash</th></tr></thead><tbody id="tbl-timelines"></tbody></table></div>
+          </div>
+          <div class="card">
+            <div class="card-head">
+              <h3>Butterfly Effect Lab (Single Tiny Perturbation)</h3>
+              <div class="row gap-6">
+                <select id="bf-pert" class="nl-select">
+                  <option value="one_order">+1 NVDA share buy</option>
+                  <option value="rate_nudge">+0.10% policy rate</option>
+                  <option value="tax_nudge">+0.5% corp tax</option>
+                  <option value="bank_conf">-4 bank confidence</option>
+                </select>
+                <button id="btn-run-butterfly" class="btn-top btn-accent">Run Butterfly Test</button>
+              </div>
+            </div>
+            <div id="bf-meta" class="mono tiny muted pb-4">Controlled-RNG twin universes. Zero extra LLM spend.</div>
+            <div class="canvas-box h-200"><canvas id="butterfly-canvas"></canvas></div>
+          </div>
+        </section>
+
+        <!-- VIEW: CAUSALITY -->
+        <section id="view-causality" class="view">
+          <div class="view-head">
+            <h2>Explainable Causality Graph</h2>
+            <p class="muted">Every shock, bank failure, rate hike, layoff, and halt records parent links and state deltas. Click any node to trace its upstream chain.</p>
+          </div>
+          <div class="two-col">
+            <div class="card">
+              <div class="card-head"><h3>Recent Causal Events</h3><span class="mono tiny muted">Click to trace</span></div>
+              <div id="causal-list" class="stack-xs scroll-420"></div>
+            </div>
+            <div class="card">
+              <div class="card-head"><h3>Backward Cause Chain</h3><span id="causal-meta" class="mono tiny muted">No node selected</span></div>
+              <div id="causal-chain" class="chain-view muted">Select an event on the left to inspect its contributing history.</div>
+            </div>
+          </div>
+        </section>
+
+        <!-- VIEW: LAB -->
+        <section id="view-lab" class="view">
+          <div class="view-head">
+            <h2>Scenario Lab, Replay &amp; Controls</h2>
+            <p class="muted">15 historical-inspired scenarios, 12 shock triggers, single/multi-symbol real CSV replay, deterministic A/B experiments, and sandbox parameters.</p>
+          </div>
+          <div class="two-col">
+            <div class="card">
+              <div class="card-head">
+                <h3>God-Mode Shock Triggers</h3>
+                <div class="row gap-6">
+                  <label class="chk" title="Zero-oracle mode"><input type="checkbox" id="chk-pure" /> PureAI</label>
+                  <label class="chk"><input type="checkbox" id="chk-cal" checked /> Cal</label>
+                  <label class="chk"><input type="checkbox" id="chk-cb" checked /> CB</label>
+                </div>
+              </div>
+              <div id="shock-grid" class="shock-grid"></div>
+              <div class="policy-sliders mt-8">
+                <label class="p-slider"><span>Retail Panic</span><input type="range" id="sl-panic" min="0.2" max="2.5" step="0.1" value="1.0" /><b id="val-panic">1.0×</b></label>
+                <label class="p-slider"><span>Short Lev</span><input type="range" id="sl-short" min="0.4" max="2.5" step="0.1" value="1.0" /><b id="val-short">1.0×</b></label>
+                <label class="p-slider"><span>MM Fear</span><input type="range" id="sl-mm" min="0.3" max="2.5" step="0.1" value="1.0" /><b id="val-mm">1.0×</b></label>
+              </div>
+            </div>
+            <div class="card">
+              <div class="card-head"><h3>CSV Replay, Seed &amp; A/B Test</h3><div class="row gap-4"><a class="btn-top" href="/api/replay/export" download>JSON</a><a class="btn-top" id="btn-csv" href="/api/replay/csv/NVDA" download>CSV</a><button id="btn-api" class="btn-top">API</button></div></div>
+              <div class="stack-sm">
+                <div class="row gap-6"><input id="reset-seed" type="number" value="42" class="mini-input" /><button id="btn-reset-custom" class="btn-top grow">Reset Seed</button><button id="btn-reset-rand" class="btn-top grow">Random</button><button id="btn-run-ab" class="btn-top btn-accent grow">A/B CB Test</button></div>
+                <pre id="ab-result" class="code-box hidden"></pre>
+                <div class="divider"></div>
+                <div class="muted tiny"><b>Real Historical CSV Replay</b> (upload 1 or multiple Yahoo/TradingView/Alpaca CSVs)</div>
+                <div class="row gap-6 wrap">
+                  <select id="hist-sym-sel" class="nl-select"><option>NVDA</option><option>SPY</option><option>AAPL</option><option>TSLA</option><option>JPM</option><option>LMT</option><option>GOLD</option><option>OIL</option><option>TLT</option><option>BTC</option></select>
+                  <input id="hist-tpb" type="number" min="1" max="20" value="3" class="mini-input" style="width:56px" />
+                  <input id="hist-file" type="file" accept=".csv,text/csv" multiple class="grow tiny" />
+                </div>
+                <div class="row gap-6"><button id="btn-hist-load" class="btn-top btn-primary grow">Load CSV Replay</button><button id="btn-hist-stop" class="btn-top grow">Stop Replay</button></div>
+                <div id="hist-status" class="llm-stats hidden"></div>
+              </div>
+            </div>
+          </div>
+          <div class="card">
+            <div class="card-head"><h3>15 Historical-Inspired Scenarios</h3><span class="mono tiny muted">Emergent outcomes from starting shocks</span></div>
+            <div id="scen-grid" class="scen-grid"></div>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
 
   <!-- Modals -->
-  <dialog id="scen-dialog" class="modal">
-    <div class="modal-head"><h3>Historical & Empirical Scenarios</h3><button type="button" class="btn modal-x">×</button></div>
-    <p class="modal-note">Calibrated to documented market reactions (SVB Mar 2023, VW Dieselgate, Abqaiq 2019, Ukraine 2022, Micron Dec 2026, GME 2021).</p>
-    <div id="scen-list" class="scen-list"></div>
-  </dialog>
-
-  <dialog id="reset-dialog" class="modal">
-    <div class="modal-head"><h3>Seed, Replay & A/B Experiment</h3><button type="button" class="btn modal-x">×</button></div>
-    <label class="field"><span>Custom Seed</span><input id="reset-seed" type="number" value="42" /></label>
-    <div class="inline-row">
-      <button id="btn-replay-same" class="btn btn-primary grow">Replay Current Seed</button>
-      <button id="btn-reset-custom" class="btn grow">Use Seed</button>
-      <button id="btn-reset-rand" class="btn grow">Random Seed</button>
-    </div>
-    <hr class="sep" />
-    <div class="inline-row">
-      <button id="btn-run-ab" class="btn btn-accent grow">Run A/B Circuit-Breaker Test (Hormuz)</button>
-    </div>
-    <pre id="ab-result" class="code-box hidden"></pre>
-    <hr class="sep" />
-    <div class="modal-note"><b>True Historical CSV Replay</b> — upload Yahoo Finance, TradingView, Alpaca, or exported MarketSim OHLCV CSV.</div>
-    <div class="inline-row">
-      <select id="hist-sym-sel" class="select">
-        <option>NVDA</option><option>SPY</option><option>AAPL</option><option>TSLA</option>
-        <option>JPM</option><option>LMT</option><option>GOLD</option><option>OIL</option><option>TLT</option><option>BTC</option>
-      </select>
-      <input id="hist-tpb" type="number" min="1" max="20" value="3" title="Ticks per bar" style="width:62px" />
-      <input id="hist-file" type="file" accept=".csv,text/csv" multiple class="grow" />
-    </div>
-    <div class="inline-row">
-      <button id="btn-hist-load" class="btn btn-primary grow">Load CSV Replay</button>
-      <button id="btn-hist-stop" class="btn grow">Stop Replay</button>
-    </div>
-    <div id="hist-status" class="llm-stats hidden"></div>
-  </dialog>
-
   <dialog id="cmd-dialog" class="modal">
-    <div class="modal-head"><h3>Command Palette (Ctrl+K)</h3><button type="button" class="btn modal-x">×</button></div>
-    <input id="cmd-input" class="cmd-input" type="text" placeholder="Type asset, scenario, shock, or tab..." autocomplete="off" />
+    <div class="modal-head"><h3>Command Palette (Ctrl+K)</h3><button type="button" class="btn-top modal-x">×</button></div>
+    <input id="cmd-input" class="cmd-input" type="text" placeholder="Jump to view, asset, scenario, or shock..." autocomplete="off" />
     <div id="cmd-list" class="cmd-list"></div>
   </dialog>
 
   <dialog id="api-dialog" class="modal">
-    <div class="modal-head"><h3>External Bot REST & WebSocket API</h3><button type="button" class="btn modal-x">×</button></div>
-    <p class="modal-note">Optional auth via <code>MARKETSIM_EXT_API_KEY</code> (<code>X-API-Key</code> header). Rate limit: 15 req/s per bot. Full schema at <a href="/docs" target="_blank">/docs</a>.</p>
+    <div class="modal-head"><h3>External Bot REST &amp; WebSocket API</h3><button type="button" class="btn-top modal-x">×</button></div>
+    <p class="modal-note">Optional auth via <code>MARKETSIM_EXT_API_KEY</code>. Full interactive schema at <a href="/docs" target="_blank">/docs</a>.</p>
     <pre class="code-box">GET  /api/ext/tickers
 GET  /api/ext/book/{SYMBOL}?depth=12
 GET  /api/ext/account/{BOT_ID}
-POST /api/ext/order  (MARKET|LIMIT|STOP|TRAILING_STOP|IOC|FOK)
-WS   /ws/ext         (live ticker stream)</pre>
-    <p class="modal-note">Shortcuts: <b>Space</b> Pause · <b>1–9,0</b> Assets · <b>F</b> Chart Fullscreen · <b>/</b> Disrupt · <b>Ctrl+K</b> Palette</p>
+POST /api/ext/order
+POST /api/multiverse/timelines
+POST /api/multiverse/butterfly
+POST /api/economy/policy
+GET  /api/causal/trace/{NODE_ID}</pre>
   </dialog>
 
   <dialog id="llm-dialog" class="modal">
     <form id="llm-form" method="dialog">
-      <div class="modal-head"><h3>3-Tier LLM Router (OmniRoute / Ollama / OpenAI)</h3><button type="button" class="btn modal-x">×</button></div>
-      <p class="modal-note">OmniRoute requires a Bearer API key even over Tailscale. Paste it here and tick <b>Save to .env</b> to persist across restarts (never logged or returned).</p>
-      <label class="field"><span>Base URL (OmniRoute or http://localhost:11434/v1)</span><input id="llm-url" type="url" /></label>
-      <div class="inline-row">
+      <div class="modal-head"><h3>3-Tier LLM Router &amp; Eco Credit Caps</h3><button type="button" class="btn-top modal-x">×</button></div>
+      <p class="modal-note">OmniRoute requires a Bearer API key. Event-Only mode uses 0 idle credits and pauses automatically when paused or no tab is open.</p>
+      <label class="field"><span>Base URL</span><input id="llm-url" type="url" /></label>
+      <div class="row gap-6">
         <label class="field grow"><span>API Key (blank keeps current)</span><input id="llm-key" type="password" placeholder="Paste OmniRoute / OpenAI API key" autocomplete="off" /></label>
-        <button type="button" id="btn-probe" class="btn btn-accent probe-btn">Probe Models</button>
+        <button type="button" id="btn-probe" class="btn-top btn-accent probe-btn">Probe</button>
       </div>
       <datalist id="model-list"></datalist>
-      <label class="field"><span>Tier 1 — Fast / Small Models (Retail & FinTwit)</span><input id="llm-fast" list="model-list" type="text" /></label>
-      <label class="field"><span>Tier 2 — Workhorse Models (Analysts, Quants, Dealers)</span><input id="llm-work" list="model-list" type="text" /></label>
-      <label class="field"><span>Tier 3 — Frontier Models (Funds, Fed, Disruption Parser)</span><input id="llm-front" list="model-list" type="text" /></label>
-      <div class="inline-row">
+      <label class="field"><span>Tier 1 — Fast (Retail &amp; FinTwit)</span><input id="llm-fast" list="model-list" type="text" /></label>
+      <label class="field"><span>Tier 2 — Workhorse (Analysts &amp; Macro)</span><input id="llm-work" list="model-list" type="text" /></label>
+      <label class="field"><span>Tier 3 — Frontier (Funds &amp; Fed)</span><input id="llm-front" list="model-list" type="text" /></label>
+      <div class="row gap-6">
         <label class="field grow"><span>Min Interval (sec)</span><input id="llm-interval" type="number" min="1" max="60" step="any" /></label>
         <label class="field grow"><span>Max Concurrency</span><input id="llm-conc" type="number" min="1" max="4" step="1" /></label>
       </div>
-      <div class="inline-row">
-        <label class="field grow"><span>Max Calls / Session (0=∞)</span><input id="llm-max-calls" type="number" min="0" max="10000" step="10" /></label>
-        <label class="field grow"><span>Max Tokens / Session (0=∞)</span><input id="llm-max-tokens" type="number" min="0" max="5000000" step="5000" /></label>
+      <div class="row gap-6">
+        <label class="field grow"><span>Max Calls (0=∞)</span><input id="llm-max-calls" type="number" min="0" max="10000" step="10" /></label>
+        <label class="field grow"><span>Max Tokens (0=∞)</span><input id="llm-max-tokens" type="number" min="0" max="5000000" step="5000" /></label>
       </div>
-      <div class="inline-row">
-        <label class="chip-toggle"><input type="checkbox" id="llm-enabled" /> Enable Live LLM</label>
-        <label class="chip-toggle" title="0 idle credits — only calls LLM on shocks, halts, earnings & headlines"><input type="checkbox" id="llm-event-only" /> Event-Only (Eco)</label>
-        <label class="chip-toggle"><input type="checkbox" id="llm-save-env" /> Save to .env</label>
+      <div class="row gap-8 wrap pb-4">
+        <label class="chk"><input type="checkbox" id="llm-enabled" /> Enable Live LLM</label>
+        <label class="chk"><input type="checkbox" id="llm-event-only" /> Event-Only (Eco)</label>
+        <label class="chk"><input type="checkbox" id="llm-save-env" /> Save to .env</label>
       </div>
       <div id="llm-stats" class="llm-stats"></div>
       <div class="modal-actions">
-        <button type="button" id="btn-reset-budget" class="btn">Reset Budget</button>
-        <button type="submit" class="btn btn-primary">Save & Apply</button>
+        <button type="button" id="btn-reset-budget" class="btn-top">Reset Budget</button>
+        <button type="submit" class="btn-top btn-primary">Save &amp; Apply</button>
       </div>
     </form>
   </dialog>
 
-  <script src="/static/charts.js?v=4.4"></script>
-  <script src="/static/app.js?v=4.4"></script>
+  <script src="/static/charts.js?v=5.0"></script>
+  <script src="/static/app.js?v=5.0"></script>
 </body>
 </html>

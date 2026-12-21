@@ -19,7 +19,7 @@ from ..engine.calendar import SCENARIOS, session_clock
 from ..engine.disruptions import DISRUPTION_PRESETS
 from ..engine.sim import MarketSimulation
 from ..llm.client import LLMConfig, OpenAICompatClient
-from ..llm.personas import PERSONAS
+from ..llm.personas import PERSONAS, persona_traits
 from ..llm.scheduler import SpacedLLMScheduler
 
 
@@ -65,6 +65,30 @@ class ReplayMultiCSVBody(BaseModel):
     csv_map: dict[str, str] = Field(..., min_length=1)
     ticks_per_bar: int = Field(default=3, ge=1, le=20)
     names: Optional[dict[str, str]] = None
+
+
+class GovPolicyBody(BaseModel):
+    corp_tax_pct: Optional[float] = Field(default=None, ge=0.0, le=60.0)
+    income_tax_pct: Optional[float] = Field(default=None, ge=0.0, le=65.0)
+    spending_idx: Optional[float] = Field(default=None, ge=60.0, le=180.0)
+    regulation_idx: Optional[float] = Field(default=None, ge=0.0, le=100.0)
+    external_demand_idx: Optional[float] = Field(default=None, ge=60.0, le=150.0)
+    cb_regime: Optional[str] = None
+    policy_rate_pct: Optional[float] = Field(default=None, ge=0.0, le=15.0)
+
+
+class CheckpointBody(BaseModel):
+    label: str = ""
+
+
+class TimelinesBody(BaseModel):
+    ticks: int = Field(default=60, ge=16, le=240)
+    checkpoint_id: Optional[str] = None
+
+
+class ButterflyBody(BaseModel):
+    ticks: int = Field(default=60, ge=16, le=240)
+    perturbation: str = "one_order"
 
 
 class OperatorOrderBody(BaseModel):
@@ -232,7 +256,7 @@ def create_app() -> FastAPI:
         yield
         await controller.shutdown()
 
-    app = FastAPI(title="MarketSim v4", version="0.4.0", lifespan=lifespan)
+    app = FastAPI(title="MarketSim v5", version="0.5.0", lifespan=lifespan)
     app.state.controller = controller
 
     @app.get("/")
@@ -339,9 +363,99 @@ def create_app() -> FastAPI:
         if body.mode == "news" and controller.scheduler.llm_enabled and controller.llm_client.configured:
             llm_parsed = await controller.scheduler.interpret_disruption(body.headline)
         ev = controller.sim.inject_custom(body.headline, target_symbol=body.target, bias=body.bias, mode=body.mode, llm_parsed=llm_parsed)
+        controller.sim.economy.causal.record(controller.sim.tick, "RUMOR" if body.mode == "rumor" else "SHOCK", ev["primary_symbol"], ev["headline"], "warn" if body.mode == "rumor" else "danger", state_delta=ev.get("impacts", {}))
+        controller.sim.economy.queue_article(controller.sim.tick, "insider_daily" if body.mode == "rumor" else "global_wire", ev["title"], ev["headline"], ev["primary_symbol"], ev["credibility"], ev["category"])
         controller.scheduler.trigger_event_wave(ev["category"], ev["primary_symbol"], is_rumor=(body.mode == "rumor"))
         await controller.broadcast(full=True)
         return ev
+
+    @app.post("/api/disrupt/preview")
+    async def disrupt_preview(body: DisruptBody):
+        if body.mode == "rumor":
+            ev = controller.sim.disruptions.build_rumor(body.headline, controller.sim.tick, target_symbol=body.target, bias=body.bias)
+        else:
+            ev = controller.sim.disruptions.build_custom(body.headline, controller.sim.tick, target_symbol=body.target, bias=body.bias)
+        return ev.to_dict()
+
+    @app.post("/api/economy/policy")
+    async def update_economy_policy(body: GovPolicyBody):
+        gov, cb = controller.sim.economy.gov, controller.sim.economy.cb
+        for k in ("corp_tax_pct", "income_tax_pct", "spending_idx", "regulation_idx", "external_demand_idx"):
+            v = getattr(body, k)
+            if v is not None:
+                setattr(gov, k, float(v))
+        if body.cb_regime in {"TAYLOR_RULE", "INFLATION_HAWK", "EMPLOYMENT_DOVE", "FIXED"}:
+            cb.regime = body.cb_regime
+        if body.policy_rate_pct is not None:
+            cb.policy_rate_pct = float(body.policy_rate_pct)
+            cb.last_decision = f"Manual override: {cb.policy_rate_pct:.2f}%."
+            controller.sim.economy.causal.record(controller.sim.tick, "RATE_MOVE", "TLT", cb.last_decision, "warn")
+        await controller.broadcast(full=True)
+        return {"government": gov.to_dict(), "central_bank": cb.to_dict()}
+
+    @app.post("/api/economy/bank_shock")
+    async def trigger_bank_shock(severity: float = 0.42):
+        fails = controller.sim.economy.apply_bank_shock(controller.sim.tick, severity=max(0.1, min(0.8, severity)))
+        controller.sim.inject_preset("bank_crisis", target_symbol="JPM")
+        await controller.broadcast(full=True)
+        return {"failures": fails, "banks": [b.to_dict() for b in controller.sim.economy.banks]}
+
+    @app.post("/api/economy/bailout")
+    async def trigger_bailout(amount_m: float = 55000.0):
+        node = controller.sim.economy.central_bank_bailout(controller.sim.tick, amount_m=amount_m)
+        controller.sim.inject_preset("fed_cut_qe", target_symbol="ALL")
+        await controller.broadcast(full=True)
+        return {"node": node, "banks": [b.to_dict() for b in controller.sim.economy.banks]}
+
+    @app.post("/api/multiverse/checkpoint")
+    async def save_checkpoint(body: CheckpointBody):
+        cp = controller.sim.multiverse.save_checkpoint(controller.sim, label=body.label)
+        await controller.broadcast(full=True)
+        return cp
+
+    @app.post("/api/multiverse/restore/{checkpoint_id}")
+    async def restore_checkpoint(checkpoint_id: str):
+        cp = controller.sim.multiverse.get_checkpoint(checkpoint_id)
+        if not cp:
+            raise HTTPException(status_code=404, detail="Checkpoint not found")
+        from ..engine.multiverse import _clone_sim
+        restored = _clone_sim(cp.snapshot)
+        restored.memory_db = controller.sim.memory_db
+        restored.multiverse = controller.sim.multiverse
+        controller.sim = restored
+        await controller.broadcast(full=True)
+        return {"restored": checkpoint_id, "tick": controller.sim.tick}
+
+    @app.post("/api/multiverse/timelines")
+    async def run_timelines(body: TimelinesBody):
+        res = await asyncio.to_thread(controller.sim.multiverse.run_four_way, controller.sim, body.ticks, body.checkpoint_id)
+        await controller.broadcast(full=True)
+        return res
+
+    @app.post("/api/multiverse/butterfly")
+    async def run_butterfly(body: ButterflyBody):
+        res = await asyncio.to_thread(controller.sim.multiverse.run_butterfly, controller.sim, body.ticks, body.perturbation)
+        await controller.broadcast(full=True)
+        return res
+
+    @app.get("/api/causal/trace/{node_id}")
+    async def causal_trace(node_id: int):
+        return {"node_id": node_id, "chain": controller.sim.economy.causal.trace_chain(node_id)}
+
+    @app.get("/api/agent/{agent_id}/inspect")
+    async def inspect_agent(agent_id: str):
+        spec = next((p for p in PERSONAS if p.agent_id == agent_id), None)
+        if not spec:
+            raise HTTPException(status_code=404, detail="Persona not found")
+        marks = controller.sim._marks_cents()
+        acc = controller.sim.ledger.accounts[agent_id].to_summary(marks, controller.sim._option_marks)
+        mems, hr, rival = controller.sim.memory_db.recent_context(agent_id, limit=8) if controller.sim.memory_db else ([], 0.5, "")
+        return {
+            **acc, "handle": spec.handle, "role": spec.role, "tier": spec.tier,
+            "prompt": spec.system_prompt, "focus": list(spec.focus_symbols),
+            "traits": persona_traits(spec), "memories": mems,
+            "hit_rate": round(hr * 100.0, 1), "rivalry": rival,
+        }
 
     @app.post("/api/operator/order")
     async def operator_order(body: OperatorOrderBody):
